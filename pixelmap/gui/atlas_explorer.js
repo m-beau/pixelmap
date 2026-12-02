@@ -5,6 +5,10 @@
 // for full-resolution labels of what is on screen once the view has come to
 // rest. Dragging the cross, panning and zooming therefore cost it nothing.
 //
+// Beside the views sits a copy of the anatomy panel's probe-placement
+// controls: Panel widgets, rendered by Panel and only placed here. Whatever
+// they change comes back as a "pose" message, and the probe is redrawn.
+//
 // Coordinates are (AP, ML, DV) µm in the stereotaxic frame: the brain as the
 // locator figure draws it, in which the probe is straight. A view holds one
 // of them fixed (`fixed`) and shows the other two (`x` across, `y` down).
@@ -36,7 +40,19 @@ const CSS = `
 .pxm-ex-bar button { font: inherit; color: #f2f2f5; background: rgba(255,255,255,0.12);
   border: 1px solid rgba(255,255,255,0.25); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
 .pxm-ex-bar button:hover { background: rgba(255,255,255,0.22); }
-.pxm-ex-grid { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 0 8px 8px; }
+.pxm-ex-bar button:disabled { opacity: 0.45; cursor: default; }
+.pxm-ex-bar button.pxm-ex-act { background: #0072b5; border-color: #2f8fc9; }
+.pxm-ex-bar button.pxm-ex-act:hover:not(:disabled) { background: #0a84cf; }
+.pxm-ex-body { flex: 1; min-height: 0; display: flex; }
+/* The anatomy panel's own box: same grey, same padding, same inner width
+   (340px), so the copied controls wrap exactly as they do there. */
+.pxm-ex-side { flex: none; width: 360px; box-sizing: border-box; margin: 0 0 8px 8px;
+  padding: 10px; background: #e6e6e6; border-radius: 6px; overflow-y: auto;
+  user-select: text; -webkit-user-select: text; }
+.pxm-ex-side h3 { margin: 0 0 2px; font-size: 19px; font-weight: 600; }
+.pxm-ex-side-atlas { color: #55555f; font-size: 12px; margin-bottom: 6px; }
+.pxm-ex-grid { flex: 1; min-width: 0; min-height: 0; display: grid; gap: 6px; padding: 0 8px 8px;
+  position: relative; }
 .pxm-ex-cell { position: relative; background: #fff; border-radius: 6px; overflow: hidden;
   min-width: 0; min-height: 0; }
 .pxm-ex-cell canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -62,7 +78,9 @@ const CSS = `
   display: none; align-items: center; gap: 6px; }
 .pxm-ex-wait { position: absolute; inset: 0; display: flex; align-items: center;
   justify-content: center; color: #f2f2f5; font-size: 15px; pointer-events: none; }
-.pxm-ex-legend { display: grid; grid-template-columns: 18px auto; gap: 3px 6px; align-items: center; }
+.pxm-ex-legend { display: grid; grid-template-columns: 18px auto; gap: 4px 6px; align-items: start; }
+.pxm-ex-legend > span:nth-child(odd) { height: 1.35em; display: flex; align-items: center; }
+.pxm-ex-sub { color: #44444f; font-size: 12px; font-variant-numeric: tabular-nums; }
 `;
 
 function bytes(data) {
@@ -136,15 +154,43 @@ function make(tag, className, parent, text) {
   return node;
 }
 
-function openExplorer(model, onClosed) {
+// The element in focus, looked for through the shadow roots Panel's widgets
+// live in.
+function focused() {
+  let node = document.activeElement;
+  while (node && node.shadowRoot && node.shadowRoot.activeElement) node = node.shadowRoot.activeElement;
+  return node;
+}
+
+const isField = (node) => !!node && (node.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName));
+
+// `controls`: { el, park() } — the copy of the placement controls, and how to
+// put it away again — or null if there is none.
+function openExplorer(model, controls, onClosed) {
   const root = make("div", "pxm-ex", document.body);
   make("style", null, root, CSS);
   const bar = make("div", "pxm-ex-bar", root);
   const heading = make("b", null, bar, "Atlas explorer");
-  const fitButton = make("button", null, bar, "Whole brain");
+  const sideButton = make("button", null, bar, "");
+  const moveButton = make("button", "pxm-ex-act", bar, "Move probe tip to cross");
+  moveButton.title = "Put the probe's tip (its lowest electrode) where the cross is. "
+    + "Pitch, yaw and roll are kept.";
+  moveButton.disabled = true;
   const tipButton = make("button", null, bar, "Go to probe tip");
+  const fitButton = make("button", null, bar, "Whole brain");
   const closeButton = make("button", null, bar, "Close ✕");
-  const grid = make("div", "pxm-ex-grid", root);
+  const body = make("div", "pxm-ex-body", root);
+  const side = make("div", "pxm-ex-side", body);
+  make("h3", null, side, "Anatomical overlay 🧠");
+  const sideAtlas = make("div", "pxm-ex-side-atlas", side, "");
+  if (controls) side.appendChild(controls.el); else sideButton.style.display = "none";
+  let sideShown = !!controls && window.innerWidth >= 1000;
+  const showSide = () => {
+    side.style.display = sideShown ? "" : "none";
+    sideButton.textContent = sideShown ? "Hide probe controls" : "Show probe controls";
+  };
+  showSide();
+  const grid = make("div", "pxm-ex-grid", body);
   const wait = make("div", "pxm-ex-wait", grid, "Loading the atlas…");
   const tooltip = make("div", "pxm-ex-tip", root);
 
@@ -159,6 +205,7 @@ function openExplorer(model, onClosed) {
   let views = [];
   let info = null;
   let interacting = false, settleTimer = 0, frame = 0, token = 0, refining = false;
+  let minToken = 0; // detail asked for before the brain last changed shape is void
   let hover = null; // {view, label, point}
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -169,6 +216,7 @@ function openExplorer(model, onClosed) {
     cancelAnimationFrame(frame);
     window.removeEventListener("keydown", onKey, true);
     observer.disconnect();
+    if (controls) controls.park(); // before the node it sits in goes
     root.remove();
     try { model.send_msg({ type: "close" }); } catch (error) { /* session gone */ }
     onClosed();
@@ -555,11 +603,12 @@ function openExplorer(model, onClosed) {
   }
 
   async function receiveDetail(message) {
+    if (message.token < minToken) return; // of the brain before it was reshaped
     for (const part of message.views || []) {
       const v = views[part.view];
       if (!v) continue;
       const labels = await labels16(part.data, part.gzip);
-      if (closed || labels.length < part.width * part.height) continue;
+      if (closed || message.token < minToken || labels.length < part.width * part.height) continue;
       // The cross may have moved on while this was computed: then it is of
       // no use, and the request sent when the cross stopped is on its way.
       if (Math.abs(part.fixed - cross[v.fixed]) > 1e-6) continue;
@@ -594,8 +643,7 @@ function openExplorer(model, onClosed) {
   const coordText = (p) => shown(p).map((value, c) => `${AXES[c]} ${Math.round(value)}`).join("   ");
 
   function buildInfo(cell) {
-    const frameName = scene.display.relative_to ? `µm from ${scene.display.relative_to}` : "atlas µm";
-    make("h4", null, cell, `Cross (${frameName})`);
+    const crossHeading = make("h4", null, cell, "");
     const crossCoords = make("div", "pxm-ex-coords", cell);
     const crossRegion = regionRow(cell);
     make("h4", null, cell, "Under the mouse");
@@ -605,16 +653,6 @@ function openExplorer(model, onClosed) {
     const viewText = make("div", "pxm-ex-coords", cell);
     make("h4", null, cell, "Legend");
     const legend = make("div", "pxm-ex-legend", cell);
-    const key = (svg, text) => {
-      const icon = make("span", null, legend);
-      icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16">${svg}</svg>`;
-      make("span", null, legend, text);
-    };
-    key(`<circle cx="8" cy="8" r="5" fill="none" stroke="${PROBE}" stroke-width="1.6"/>`, "probe tip (lowest electrode)");
-    if (scene.markers.entry) key(`<path d="M8 2 L14 8 L8 14 L2 8 Z" fill="none" stroke="${ENTRY}" stroke-width="1.6"/>`, "insertion point");
-    if (scene.markers.bregma) key('<circle cx="8" cy="8" r="5" fill="none" stroke="#000" stroke-width="1.6"/>', scene.markers.bregma_label);
-    key(`<rect x="4" y="4" width="8" height="8" fill="${PROBE}" stroke="#7d1213"/>`, "selected electrode (close up)");
-    key('<rect x="4" y="4" width="8" height="8" fill="#fff" stroke="#444"/>', "other electrode (close up)");
     make("h4", null, cell, "How to explore");
     const help = make("div", "pxm-ex-help", cell);
     help.innerHTML = "<b>Drag</b> on any view to move the cross: the two other views follow."
@@ -622,7 +660,35 @@ function openExplorer(model, onClosed) {
       + "<br><b>Shift + drag</b> (or right button) to pan."
       + "<br>Below about 1 cm across, shanks are drawn at their real width, with tip and electrodes."
       + "<br><kbd>F</kbd> whole brain &nbsp; <kbd>T</kbd> probe tip &nbsp; <kbd>+</kbd> <kbd>−</kbd> zoom &nbsp; <kbd>Esc</kbd> close";
-    return { crossCoords, crossRegion, hoverCoords, hoverRegion, viewText };
+    return { crossHeading, crossCoords, crossRegion, hoverCoords, hoverRegion, viewText, legend };
+  }
+
+  // What depends on the probe and on the coordinate convention: redone on
+  // every pose. The two points are quoted as the coordinate fields read, like
+  // in the locator figure's legend.
+  function renderLegend() {
+    const marks = scene.markers;
+    const frameName = scene.display.relative_to ? `µm from ${scene.display.relative_to}` : "atlas µm";
+    info.crossHeading.textContent = `Cross (${frameName})`;
+    info.legend.innerHTML = "";
+    const key = (svg, text, header, coords) => {
+      const icon = make("span", null, info.legend);
+      icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16">${svg}</svg>`;
+      const entry = make("span", null, info.legend, text);
+      if (coords) {
+        const numbers = coords.map((value) => String(Math.round(value) || 0)).join(", ");
+        make("div", "pxm-ex-sub", entry, `${header} (µm): ${numbers}`);
+      }
+    };
+    key(`<circle cx="8" cy="8" r="5" fill="none" stroke="${PROBE}" stroke-width="1.6"/>`,
+      "probe tip (lowest electrode)", "AP, ML, DV", marks.tip_label);
+    if (marks.entry) {
+      key(`<path d="M8 2 L14 8 L8 14 L2 8 Z" fill="none" stroke="${ENTRY}" stroke-width="1.6"/>`,
+        "insertion point", "AP, ML, depth along shank", marks.entry_label);
+    }
+    if (marks.bregma) key('<circle cx="8" cy="8" r="5" fill="none" stroke="#000" stroke-width="1.6"/>', marks.bregma_label);
+    key(`<rect x="4" y="4" width="8" height="8" fill="${PROBE}" stroke="#7d1213"/>`, "selected electrode (close up)");
+    key('<rect x="4" y="4" width="8" height="8" fill="#fff" stroke="#444"/>', "other electrode (close up)");
   }
 
   function updateInfo() {
@@ -706,6 +772,10 @@ function openExplorer(model, onClosed) {
       return [event.clientX - box.left, event.clientY - box.top];
     };
     v.over.addEventListener("pointerdown", (event) => {
+      // A field of the controls may hold the focus, and would keep it (the
+      // default is prevented below): hand it back, which also enters its value.
+      const active = focused();
+      if (isField(active)) active.blur();
       try { v.over.setPointerCapture(event.pointerId); } catch (error) { /* not a live pointer */ }
       const [sx, sy] = local(event);
       mode = event.button !== 0 || event.shiftKey ? "pan" : "cross";
@@ -746,6 +816,10 @@ function openExplorer(model, onClosed) {
   }
 
   function onKey(event) {
+    // Keys typed in a field of the controls are its own: "-" starts a
+    // negative coordinate, "t" a region's name.
+    const target = event.composedPath ? event.composedPath()[0] : event.target;
+    if (isField(target)) return;
     if (event.key === "Escape") { close(); event.stopPropagation(); return; }
     if (!scene || event.metaKey || event.ctrlKey || event.altKey) return;
     const v = views[0];
@@ -788,12 +862,41 @@ function openExplorer(model, onClosed) {
 
   const observer = new ResizeObserver(() => { layout(); if (scene) moved(); });
 
+  // The transform into the atlas, the box the brain fills, and the probe's
+  // third axis (through the thickness of the shanks): from the scene, and
+  // again from every pose.
+  function setFrame() {
+    M = scene.to_atlas.matrix; T = scene.to_atlas.offset;
+    lo = scene.bounds.lo; hi = scene.bounds.hi;
+    const p = scene.probe;
+    p.ez = [p.ex[1] * p.ey[2] - p.ex[2] * p.ey[1], p.ex[2] * p.ey[0] - p.ex[0] * p.ey[2], p.ex[0] * p.ey[1] - p.ex[1] * p.ey[0]];
+  }
+
+  // The probe, the landmark or the atlas transformation changed (from the
+  // controls beside the views, or the button above them). The atlas held here
+  // is the same; only how it is sampled may differ.
+  function applyPose(message) {
+    const before = `${M}|${T}`;
+    for (const part of ["to_atlas", "bounds", "display", "markers", "probe"]) scene[part] = message[part];
+    setFrame();
+    if (`${M}|${T}` !== before) {
+      // A new squish or tilt: the sharp pictures are of the brain as it was.
+      for (const v of views) { v.detail = null; v.detailId += 1; }
+      token += 1; minToken = token; refining = false;
+    }
+    setCross(cross); // back inside the box, if it moved
+    renderLegend();
+    hover = null; tooltip.style.display = "none";
+    layout();
+    moved();
+  }
+
   async function start(message) {
     scene = message;
     heading.textContent = `Atlas explorer — ${scene.atlas}`;
+    sideAtlas.textContent = `Atlas: ${scene.atlas}`;
     res = scene.resolution; shape = scene.shape;
-    M = scene.to_atlas.matrix; T = scene.to_atlas.offset;
-    lo = scene.bounds.lo; hi = scene.bounds.hi;
+    setFrame();
     minRes = Math.min(res[0], res[1], res[2]);
     vol = await labels16(scene.coarse.data, scene.coarse.gzip);
     if (closed) return;
@@ -811,10 +914,6 @@ function openExplorer(model, onClosed) {
     }
     pal32[0] = 0xffffffff;
     edge32 = ((255 << 24) | (EDGE_RGB[2] << 16) | (EDGE_RGB[1] << 8) | EDGE_RGB[0]) >>> 0;
-    // The probe's third axis: through the thickness of the shanks.
-    const p = scene.probe;
-    p.ez = [p.ex[1] * p.ey[2] - p.ex[2] * p.ey[1], p.ex[2] * p.ey[0] - p.ex[0] * p.ey[2], p.ex[0] * p.ey[1] - p.ex[1] * p.ey[0]];
-
     wait.style.display = "none";
     const areas = ["sag", "cor", "hor"];
     views = VIEWS.map((spec, index) => {
@@ -835,6 +934,8 @@ function openExplorer(model, onClosed) {
     const infoCell = make("div", "pxm-ex-info", grid);
     infoCell.style.gridArea = "info";
     info = buildInfo(infoCell);
+    renderLegend();
+    moveButton.disabled = false;
     setCross(scene.markers.tip);
     for (let c = 0; c < 3; c++) center[c] = (lo[c] + hi[c]) / 2;
     scale = Infinity; // "fitted": layout() sets it
@@ -845,6 +946,10 @@ function openExplorer(model, onClosed) {
     settled();
   }
 
+  sideButton.addEventListener("click", () => { sideShown = !sideShown; showSide(); });
+  moveButton.addEventListener("click", () => {
+    if (scene) model.send_msg({ type: "move_tip", point: cross.slice() });
+  });
   fitButton.addEventListener("click", fit);
   tipButton.addEventListener("click", goToTip);
   closeButton.addEventListener("click", close);
@@ -856,6 +961,8 @@ function openExplorer(model, onClosed) {
       if (closed || !message) return;
       if (message.type === "scene") {
         start(message).catch((error) => fail(`Could not show the atlas: ${error.message}`));
+      } else if (message.type === "pose" && scene && views.length) {
+        applyPose(message);
       } else if (message.type === "detail" && scene) {
         receiveDetail(message).catch(() => { refining = false; });
       } else if (message.type === "error") {
@@ -874,10 +981,20 @@ export function render({ model, el }) {
     + "color:#fff;background:#0072b5;border:1px solid #005f96;border-radius:4px;cursor:pointer;";
   el.appendChild(button);
 
+  // The copy of the placement controls. Panel renders a child once it is in
+  // the page, so it waits here, out of sight but laid out at the width it
+  // will have, and is moved into the explorer while that is open.
+  const parking = document.createElement("div");
+  parking.style.cssText = "width:340px;height:0;overflow:hidden;visibility:hidden;";
+  el.appendChild(parking);
+  const child = model.get_child("controls");
+  const controls = child ? { el: child, park: () => parking.appendChild(child) } : null;
+  if (controls) controls.park();
+
   let explorer = null;
   button.addEventListener("click", () => {
     if (explorer) return;
-    explorer = openExplorer(model, () => { explorer = null; });
+    explorer = openExplorer(model, controls, () => { explorer = null; });
     model.send_msg({ type: "open", gzip: typeof DecompressionStream !== "undefined" });
   });
 

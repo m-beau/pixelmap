@@ -9,6 +9,7 @@ import contextlib
 import functools
 import json
 import logging
+import math
 import re
 import threading
 import weakref
@@ -81,8 +82,10 @@ from pixelmap.gui.atlas_explorer import (
     AtlasExplorer,
     ExplorerRequest,
     build_detail,
+    build_pose,
     build_scene,
 )
+from pixelmap.gui.mirror import mirror
 from pixelmap.types import Electrode
 from pixelmap.utils import imro, survey, url_share
 from pixelmap.utils.survey import default_survey_range
@@ -190,6 +193,17 @@ def _explorer_slots() -> asyncio.Semaphore:
 
 _BUTTON_DOWNLOAD = "Download & compute atlas 🧠 ⏳"
 _BUTTON_DOWNLOADING = "Downloading atlas… (first use only)"
+
+
+@dataclass(frozen=True)
+class _ExplorerContext:
+    """What the open atlas explorer is showing, for what is sent to it next."""
+
+    atlas_name: str
+    warp: AtlasWarp | None
+    gzip: bool          # whether the browser can gunzip what it is sent
+    shape: tuple        # the volume, in voxels, (AP, ML, DV)
+    resolution: tuple   # µm per voxel, (AP, ML, DV)
 
 
 @dataclass(frozen=True)
@@ -1464,6 +1478,10 @@ class ChannelmapGUI(param.Parameterized):
                 if self._anatomy_dirty:
                     continue  # inputs moved while we waited: re-snapshot
                 request = self._anatomy_request()
+                # The explorer, if open, draws the probe itself and only needs
+                # telling where it now is: no reason to make it wait for the
+                # bands and the figure.
+                self._send_explorer_pose()
                 result = await asyncio.to_thread(self._compute_anatomy, request)
                 self._apply_anatomy(request, result)
         finally:
@@ -1743,9 +1761,12 @@ class ChannelmapGUI(param.Parameterized):
     #################################
     #
     # The explorer is drawn by the browser (pixelmap/gui/atlas_explorer.js).
-    # The server answers two messages, both in a worker thread: "open", with
+    # The server answers two messages in a worker thread: "open", with
     # everything the browser needs to explore on its own, and "detail", with
-    # full-resolution labels for the views once they have come to rest.
+    # full-resolution labels for the views once they have come to rest. While
+    # it is open it is also told, unasked, of every change of the probe or of
+    # the atlas transformation ("pose"): it carries a copy of the placement
+    # controls (see create_layout), so those change under it.
 
     def _on_explorer_message(self, message: dict):
         """A message from the explorer in the browser.  Event loop only."""
@@ -1763,6 +1784,15 @@ class ChannelmapGUI(param.Parameterized):
             # the picture of where it was.
             self._explorer_pending = message
             pn.state.execute(self._serve_explorer)
+        elif kind == "move_tip":
+            # "Move probe tip to cross": a point of the stereotaxic frame.
+            point = message.get("point")
+            try:
+                target = tuple(float(c) for c in point)
+            except (TypeError, ValueError):
+                return
+            if len(target) == 3 and all(math.isfinite(c) for c in target):
+                pn.state.execute(functools.partial(self._move_tip_to_point, target))
         elif kind == "close":
             self._explorer_pending = None
             self._explorer_context = None
@@ -1800,6 +1830,10 @@ class ChannelmapGUI(param.Parameterized):
             display_offset=tuple(float(c) for c in offset),
             display_sign=sign,
             relative_to=self._landmark_words()[0] if bregma_mode else None,
+            # The legend quotes both points as the fields do, like the
+            # locator figure's.
+            tip_label=tuple(_fval(w) for w in self._tip_inputs),
+            entry_label=self._entry_label(),
             electrode_shanks=tuple(shanks),
             electrode_xs=tuple(self.positions_df["x"].tolist()),
             electrode_ys=tuple(self.positions_df["y"].tolist()),
@@ -1850,8 +1884,43 @@ class ChannelmapGUI(param.Parameterized):
             print(f"Atlas explorer failed to open: {exc}")
             self.atlas_explorer.send({"type": "error", "message": str(exc)})
             return
-        self._explorer_context = (request.atlas_name, request.warp, request.gzip)
+        self._explorer_context = _ExplorerContext(
+            atlas_name=request.atlas_name, warp=request.warp, gzip=request.gzip,
+            shape=tuple(scene["shape"]), resolution=tuple(scene["resolution"]))
         self.atlas_explorer.send(scene)
+        if self._explorer_request(gzip=request.gzip) != request:
+            # The probe was moved while the atlas was being read.
+            self._send_explorer_pose()
+
+    def _send_explorer_pose(self):
+        """Tell the open explorer where the probe and the brain now are.
+
+        Event loop only, and cheap: arithmetic on a snapshot of the widgets,
+        no atlas read (the browser already holds the atlas; a new squish or
+        tilt only changes how it is sampled). Called by every overlay compute
+        once the insertion point is settled, so whatever moved the probe —
+        the explorer's own copy of the controls, its "Move probe tip to
+        cross" button, a region picked from the search — reaches it.
+        """
+        context = self._explorer_context
+        if context is None:
+            return  # no explorer open
+        try:
+            request = self._explorer_request(gzip=context.gzip)
+            if request.atlas_name != context.atlas_name:
+                return  # another atlas: not the brain the explorer holds
+            pose = build_pose(request, context.shape, context.resolution)
+        except Exception as exc:  # noqa: BLE001 - the explorer keeps showing what it has
+            print(f"Atlas explorer update failed: {exc}")
+            return
+        # Detail asked for from now on is of the brain as it now is.
+        self._explorer_context = replace(context, warp=request.warp)
+        self.atlas_explorer.send(pose)
+
+    @pn.io.with_lock
+    async def _move_tip_to_point(self, target: tuple[float, float, float]):
+        """Put the probe's tip at a point of the stereotaxic frame (µm)."""
+        await self._place_tip(target)
 
     @pn.io.with_lock
     async def _serve_explorer(self):
@@ -1868,11 +1937,12 @@ class ChannelmapGUI(param.Parameterized):
         try:
             while self._explorer_pending is not None and self._explorer_context is not None:
                 message, self._explorer_pending = self._explorer_pending, None
-                atlas_name, warp, compress = self._explorer_context
+                context = self._explorer_context
                 try:
                     async with _explorer_slots():
                         reply = await asyncio.to_thread(
-                            self._explorer_detail, atlas_name, warp, message, compress)
+                            self._explorer_detail, context.atlas_name, context.warp,
+                            message, context.gzip)
                 except Exception as exc:  # noqa: BLE001 - the view keeps what it has
                     print(f"Atlas explorer detail failed: {exc}")
                     reply = {"type": "detail", "token": message.get("token"), "views": []}
@@ -2536,9 +2606,7 @@ class ChannelmapGUI(param.Parameterized):
         which for a small nucleus is most of it. Both lookups read the
         annotation, so they run in a worker thread.
 
-        Only Tip AP/ML/DV are written. Insertion mode derives the tip from
-        the craniotomy, so the switch goes to Tip: the tip is what was asked
-        to move, and the insertion point then follows it as usual.
+        The tip is then moved there (:meth:`_place_tip`).
         """
         name = self._selected_atlas_name()
         placement = self._probe_placement()  # the angles and warp to keep
@@ -2580,6 +2648,20 @@ class ChannelmapGUI(param.Parameterized):
                 f"{label} has no voxels in this atlas's annotation.", "#b00")
             return
 
+        await self._place_tip(target)
+        side = "right" if right else "left"
+        self.region_search_status.object = self._region_status_html(
+            f"Shank 0 now crosses the centre of <b>{label}</b> ({side} hemisphere): "
+            f"its lowest {span_um:.0f} µm are in it.", "#2e6b2e")
+
+    @pn.io.with_lock
+    async def _place_tip(self, target: tuple[float, float, float]):
+        """Move the tip to ``target`` (stereotaxic µm), keeping the angles.
+
+        Only Tip AP/ML/DV are written. Insertion mode derives the tip from
+        the craniotomy, so the switch goes to Tip: the tip is what was asked
+        to move, and the insertion point then follows it as usual.
+        """
         with self._anatomy_recompute_suppressed(), self._coord_writes():
             self._write_triplet(self._tip_inputs, self._to_display(target))
             self._reseat_entry_on_tip()
@@ -2592,10 +2674,6 @@ class ChannelmapGUI(param.Parameterized):
             await self._drain_anatomy_requests()
         else:
             await self._settle_entry()
-        side = "right" if right else "left"
-        self.region_search_status.object = self._region_status_html(
-            f"Shank 0 now crosses the centre of <b>{label}</b> ({side} hemisphere): "
-            f"its lowest {span_um:.0f} µm are in it.", "#2e6b2e")
 
     def _landmark_known(self, name) -> bool:
         """Whether the atlas comes with a located landmark (bregma, or AC origin).
@@ -3973,6 +4051,12 @@ class ChannelmapGUI(param.Parameterized):
             styles={"max-height": "none"},
         )
         self.clear_anatomy_button.visible = self._anatomy_overlay_active
+        # The atlas explorer covers the window, this panel included, so it
+        # shows a copy of these controls: built from them, so the same fields
+        # in the same layout, and tied to them, so either can be used. The
+        # atlas dropdown and the Compute / Clear buttons are not part of this
+        # section, and have no place in the explorer.
+        self.atlas_explorer.controls = mirror(self.anatomy_pose_section)
 
         # Controls panel (fixed on left)
         left_column = pn.Column(

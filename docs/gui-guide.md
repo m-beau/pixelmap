@@ -411,7 +411,7 @@ The enlarged figure is still a picture of the three slices through the tip. To l
 
 ### The advanced atlas explorer
 
-**Advanced atlas explorer 🔎**, under the locator figure, opens a view of the atlas that fills the window, with the same three sections and the probe in place. It starts with its cross on the probe tip, and shows the atlas, the atlas transformation, the probe position and the selected electrodes as they were when it was opened: close it, change them, and open it again to see the change.
+**Advanced atlas explorer 🔎**, under the locator figure, opens a view of the atlas that fills the window, with the same three sections and the probe in place. It starts with its cross on the probe tip. The probe can be moved, and the atlas transformation changed, without leaving it (see [Moving the probe from the explorer](#moving-the-probe-from-the-explorer)); the atlas itself and the electrode selection are those of the main window, as they were when the explorer was opened.
 
 | To | Do |
 |----|----|
@@ -420,6 +420,7 @@ The enlarged figure is still a picture of the three slices through the tip. To l
 | Zoom | Scroll over a view. The zoom is centred on the pointer and shared by the three views, which keep the same scale. `+` and `−` zoom on the centre of the view. |
 | Pan | Hold `Shift` and drag, or drag with the right mouse button. |
 | Go back to the probe | **Go to probe tip** (`T`) puts the cross on the tip. **Whole brain** (`F`) shows the whole brain again. |
+| Bring the probe to the cross | **Move probe tip to cross** puts the probe's tip (its lowest electrode) where the cross is. |
 | Close | **Close**, or `Esc`. |
 
 **Resolution follows the zoom.** While you drag or scroll, the views are drawn from a lighter copy of the atlas held by your browser, so they follow the pointer without delay; as soon as you stop, they sharpen to the atlas's own resolution for what is on screen. Zoomed in far enough, the squares you see are the atlas's voxels (39 µm on the Waxholm rat atlases, 10 to 100 µm on the mouse atlases, depending on the one selected): there is nothing finer to show.
@@ -427,6 +428,18 @@ The enlarged figure is still a picture of the three slices through the tip. To l
 **The probe is drawn to scale.** Seen from afar a shank would be thinner than a pixel, so each is drawn as a line (red, as in the locator figure) to stay visible. Once the view is about a centimetre across or less, the shanks are drawn at their real size: 70 µm wide and 24 µm thick, with the tapered tip, and, a little closer, each electrode as a 12 µm square, the selected ones in red. A view that looks at the shanks edge-on shows their thickness, not their width. As in the locator figure, the part of a shank that is out of the plane of a section is projected onto it. The tip, the insertion point and bregma are marked as in the locator figure, and a scale bar in each view gives the size.
 
 With an [atlas transformation](#atlas-transformation), the explorer shows the squished and tilted brain, like the locator figure.
+
+The **legend** in the explorer's side panel quotes the probe tip (AP, ML, DV) and the insertion point (AP, ML, depth along the shank) in µm, as the coordinate fields read them, like the legend of the locator figure.
+
+#### Moving the probe from the explorer
+
+The explorer covers the main window, so it carries its own copy of the anatomy panel's probe-placement controls, on its left: the Tip / Insertion switch, the tip, insertion and angle fields, *Coordinates relative to bregma* and the bregma fields, *Move probe tip to...* (the region search) and the atlas transformation. They are the same controls, laid out the same way, and the two sets are tied together: a value typed in either is in both, and the probe, the regions on the shanks and the locator figure behind the explorer are updated as usual. The atlas dropdown and the Compute / Clear buttons are not there: close the explorer to change atlas. **Hide probe controls** makes room for the views; it is hidden to start with in a narrow window.
+
+The views follow every change straight away: the probe is redrawn where it now is, and after a new squish or tilt the brain is redrawn in its new shape, then sharpened again.
+
+**Move probe tip to cross** is the quickest way to place a probe by eye: drag the cross to the target in the three views, then press it. The tip (the lowest electrode of shank 0) goes to the cross; pitch, yaw and roll are kept, and the insertion point is found again on the brain surface. As with the region search, if the coordinates were being entered by insertion point, entry switches to **Tip**, since the tip is what was moved.
+
+While typing in a field the keyboard shortcuts are off, so `-` starts a negative coordinate rather than zooming out; click a view to get them back.
 
 ### Region legend
 

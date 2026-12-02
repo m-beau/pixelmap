@@ -164,16 +164,26 @@ def to_atlas_affine(warp: AtlasWarp | None) -> tuple[np.ndarray, np.ndarray]:
     return matrix, offset
 
 
-def stereotaxic_bounds(atlas_name: str, warp: AtlasWarp | None) -> tuple[np.ndarray, np.ndarray]:
-    """Bounding box ``(lo, hi)`` of the volume in the stereotaxic frame, µm."""
-    annotation, res = canonical_annotation(atlas_name)
-    n_ap, n_dv, n_ml = annotation.shape
-    extent = np.array([n_ap - 1, n_ml - 1, n_dv - 1]) * np.asarray(res, dtype=float)[[0, 2, 1]]
+def frame_bounds(shape, resolution, warp: AtlasWarp | None) -> tuple[np.ndarray, np.ndarray]:
+    """Bounding box ``(lo, hi)`` in the stereotaxic frame of a volume, µm.
+
+    ``shape`` (voxels) and ``resolution`` (µm) are both in (AP, ML, DV) order.
+    Arithmetic only: a new squish or tilt moves the box without the atlas
+    being read again.
+    """
+    extent = (np.asarray(shape, dtype=float) - 1.0) * np.asarray(resolution, dtype=float)
     corners = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], dtype=float)
     corners = corners * extent
     if warp is not None and not warp.is_identity:
         corners = warp.from_atlas(corners)
     return corners.min(axis=0), corners.max(axis=0)
+
+
+def stereotaxic_bounds(atlas_name: str, warp: AtlasWarp | None) -> tuple[np.ndarray, np.ndarray]:
+    """Bounding box ``(lo, hi)`` of an atlas's volume in the stereotaxic frame, µm."""
+    annotation, res = canonical_annotation(atlas_name)
+    n_ap, n_dv, n_ml = annotation.shape
+    return frame_bounds((n_ap, n_ml, n_dv), np.asarray(res, dtype=float)[[0, 2, 1]], warp)
 
 
 def plane_labels(

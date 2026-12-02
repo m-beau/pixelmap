@@ -29,7 +29,13 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
   of the atlas sent once per opening (0.3 to 0.8 MB), so dragging, zooming and
   hovering ask nothing of the server; only the sharpening does, a few tens of
   milliseconds off the event loop, at most three at a time across all users.
-  See *The advanced atlas explorer* in the GUI guide.
+  The explorer carries a copy of the anatomy panel's probe-placement controls
+  (same fields, same layout, tied to the originals; without the atlas dropdown
+  and the Compute / Clear buttons), so the probe and the atlas transformation
+  can be changed from inside it, and a **Move probe tip to cross** button that
+  puts the tip where the cross is. Its legend quotes the coordinates of the
+  tip and of the insertion point, like the locator figure's. See *The advanced
+  atlas explorer* in the GUI guide.
 
 ### Changed
 

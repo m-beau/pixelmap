@@ -5,12 +5,15 @@ three sections (sagittal, coronal, horizontal) with a cross that can be
 dragged on any of them, region names under the mouse, and a zoom that
 sharpens as it goes in.  The probe is drawn on it: as lines from afar, and at
 its real width, with its tip and electrodes, once the view is about a
-centimetre across.
+centimetre across.  The explorer covers the anatomy panel, so it carries a
+copy of the probe-placement controls (:mod:`pixelmap.gui.mirror`): the probe
+and the atlas transformation can be changed without leaving it.
 
 Who does what
 -------------
-The browser draws; the server only answers three kinds of message, each off
-the event loop (see :mod:`pixelmap.anatomy.explorer` for why and for costs):
+The browser draws; the server answers a few kinds of message, the ones that
+read the atlas off the event loop (see :mod:`pixelmap.anatomy.explorer` for
+why and for costs):
 
 ``open``    → ``scene``: everything needed to draw and to explore without the
               server — the subsampled volume, the region table, the transform
@@ -18,17 +21,25 @@ the event loop (see :mod:`pixelmap.anatomy.explorer` for why and for costs):
 ``detail``  → ``detail``: full-resolution labels for the rectangles on screen.
               Sent by the browser when the view has been still for a moment,
               never while dragging; a newer request replaces one still waiting.
+``move_tip``  the *Move probe tip to cross* button: put the probe's tip at a
+              point.  Answered like any other change of the probe, below.
 ``close``     nothing to do: the explorer holds no state on the server besides
               the last scene's atlas and warp.
+              → ``pose``: sent unasked while the explorer is open, whenever
+              the probe, the landmark or the atlas transformation changes (from
+              the explorer's own controls, or anything else): the part of a
+              scene that depends on them, which is arithmetic.  The atlas
+              itself is not sent again.
 ``figure``  → ``figure``: the locator figure at full size, when its small
               version in the side panel has been clicked.  Not the explorer's
               business, but this component is the session's only channel for
               binary data in both directions, so it carries that too.
 
 :class:`AtlasExplorer` is the Panel component (its JavaScript is
-``atlas_explorer.js``, next to this file); :func:`build_scene` and
-:func:`build_detail` are the two replies, as plain functions of a snapshot so
-they can run in a worker thread and be tested without a browser.
+``atlas_explorer.js``, next to this file); :func:`build_scene`,
+:func:`build_pose` and :func:`build_detail` are the replies, as plain
+functions of a snapshot so they can run in a worker thread and be tested
+without a browser.
 """
 
 from __future__ import annotations
@@ -41,7 +52,7 @@ from typing import Any
 
 import numpy as np
 import param
-from panel.custom import JSComponent
+from panel.custom import Child, JSComponent
 
 from pixelmap.anatomy import explorer
 from pixelmap.anatomy.atlas import canonical_annotation
@@ -67,6 +78,10 @@ class AtlasExplorer(JSComponent):
     """
 
     label = param.String(default="Advanced atlas explorer 🔎")
+
+    #: Shown beside the views while the explorer is open: the copy of the
+    #: probe-placement controls.  Rendered by Panel, placed by the JavaScript.
+    controls = Child(default=None, allow_None=True)
 
     _esm = Path(__file__).parent / "atlas_explorer.js"
 
@@ -96,6 +111,10 @@ class ExplorerRequest:
     display_offset: tuple = (0.0, 0.0, 0.0)
     display_sign: tuple = (1.0, 1.0, 1.0)
     relative_to: str | None = None        # name of the landmark, in landmark mode
+    # For the legend, as the coordinate fields read: the tip's (AP, ML, DV) and
+    # the insertion point's (AP, ML, depth along the shank).
+    tip_label: tuple | None = None
+    entry_label: tuple | None = None
     electrode_shanks: tuple = ()
     electrode_xs: tuple = ()
     electrode_ys: tuple = ()
@@ -148,34 +167,24 @@ def _probe(request: ExplorerRequest) -> dict:
     }
 
 
-def build_scene(request: ExplorerRequest) -> dict:
-    """The reply to ``open``.  Reads the atlas: run it in a worker thread."""
-    name = request.atlas_name
-    annotation, res = canonical_annotation(name)
-    n_ap, n_dv, n_ml = annotation.shape
-    coarse = explorer.coarse_volume(name)
-    table = explorer.region_table(name)
+def build_pose(request: ExplorerRequest, shape, resolution) -> dict:
+    """What a scene holds about the probe, the landmark and the atlas warp.
+
+    The ``pose`` message, and that part of a scene.  ``shape`` and
+    ``resolution`` are the volume's, in (AP, ML, DV) order, as a scene gives
+    them.  Arithmetic on the snapshot, no atlas read: cheap enough for the
+    event loop, on every change of the probe.
+    """
     matrix, offset = explorer.to_atlas_affine(request.warp)
-    lo, hi = explorer.stereotaxic_bounds(name, request.warp)
+    lo, hi = explorer.frame_bounds(shape, resolution, request.warp)
+
+    def _point(point):
+        return None if point is None else _floats(point)
+
     return {
-        "type": "scene",
-        "atlas": name,
-        # Columns (AP, ML, DV) throughout, like every coordinate below.
-        "resolution": _floats(np.asarray(res, dtype=float)[[0, 2, 1]]),
-        "shape": [n_ap, n_ml, n_dv],
-        "coarse": {
-            "stride": coarse.stride,
-            "shape": list(coarse.shape),          # (AP, DV, ML), C order
-            "gzip": bool(request.gzip),
-            "data": coarse.data if request.gzip else gzip.decompress(coarse.data),
-        },
+        "type": "pose",
         "to_atlas": {"matrix": _floats(matrix.ravel()), "offset": _floats(offset)},
         "bounds": {"lo": _floats(lo), "hi": _floats(hi)},
-        "regions": {
-            "acronyms": list(table.acronyms),
-            "names": list(table.names),
-            "rgb": [c for triplet in table.rgb for c in triplet],
-        },
         "display": {
             "offset": _floats(request.display_offset),
             "sign": _floats(request.display_sign),
@@ -183,11 +192,43 @@ def build_scene(request: ExplorerRequest) -> dict:
         },
         "markers": {
             "tip": _floats(request.placement.tip_um),
-            "entry": None if request.entry_um is None else _floats(request.entry_um),
-            "bregma": None if request.bregma_um is None else _floats(request.bregma_um),
+            "entry": _point(request.entry_um),
+            "bregma": _point(request.bregma_um),
             "bregma_label": request.bregma_label,
+            "tip_label": _point(request.tip_label),
+            "entry_label": _point(request.entry_label),
         },
         "probe": _probe(request),
+    }
+
+
+def build_scene(request: ExplorerRequest) -> dict:
+    """The reply to ``open``.  Reads the atlas: run it in a worker thread."""
+    name = request.atlas_name
+    annotation, res = canonical_annotation(name)
+    n_ap, n_dv, n_ml = annotation.shape
+    coarse = explorer.coarse_volume(name)
+    table = explorer.region_table(name)
+    # Columns (AP, ML, DV) throughout, like every coordinate in a scene.
+    resolution = _floats(np.asarray(res, dtype=float)[[0, 2, 1]])
+    shape = [n_ap, n_ml, n_dv]
+    return {
+        **build_pose(request, shape, resolution),
+        "type": "scene",
+        "atlas": name,
+        "resolution": resolution,
+        "shape": shape,
+        "coarse": {
+            "stride": coarse.stride,
+            "shape": list(coarse.shape),          # (AP, DV, ML), C order
+            "gzip": bool(request.gzip),
+            "data": coarse.data if request.gzip else gzip.decompress(coarse.data),
+        },
+        "regions": {
+            "acronyms": list(table.acronyms),
+            "names": list(table.names),
+            "rgb": [c for triplet in table.rgb for c in triplet],
+        },
     }
 
 

@@ -2195,7 +2195,9 @@ class TestAtlasExplorer:
         assert len(probe["x"]) == len(posed_gui.positions_df)
         assert probe["tip_length"] > 0
         assert sum(probe["selected"]) == len(posed_gui.electrodes.selected) > 0
-        assert posed_gui._explorer_context == (FAKE_ATLAS, None, True)
+        context = posed_gui._explorer_context
+        assert (context.atlas_name, context.warp, context.gzip) == (FAKE_ATLAS, None, True)
+        assert context.shape == (200, 200, 200) and context.resolution == (25.0, 25.0, 25.0)
 
     def test_the_scene_marks_the_selected_electrodes(self, posed_gui, sent):
         first = posed_gui.positions_df.iloc[0]
@@ -2234,7 +2236,7 @@ class TestAtlasExplorer:
         try:
             posed_gui._on_explorer_message({"type": "open"})
             assert sent[0]["to_atlas"]["matrix"][8] == pytest.approx(2.0)
-            assert posed_gui._explorer_context[1] == posed_gui._atlas_warp()
+            assert posed_gui._explorer_context.warp == posed_gui._atlas_warp()
         finally:
             posed_gui.dv_squish_input.value = 1.0
 
@@ -2332,6 +2334,207 @@ class TestAtlasExplorer:
         first, again = asyncio.run(_slots())
         assert first is again
         assert first._value == gui_module._EXPLORER_CONCURRENCY <= 4
+
+
+class TestExplorerFollowsTheProbe:
+    """The explorer covers the anatomy panel, so it carries a copy of its controls.
+
+    Whatever they change — and the *Move probe tip to cross* button — reaches
+    the open explorer as a ``pose``: the probe, the landmark and the atlas
+    transformation, without the atlas being sent again.
+    """
+
+    @pytest.fixture
+    def explorer_open(self, posed_gui, monkeypatch):
+        """The overlay computed, the explorer open; yields what it is sent from then on."""
+        from pixelmap.anatomy import explorer
+
+        explorer.region_table.cache_clear()
+        explorer._coarse.clear()
+        messages = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", messages.append)
+        posed_gui.create_layout()
+        posed_gui.compute_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "open"})
+        assert [m["type"] for m in messages] == ["scene"]
+        messages.clear()
+        yield messages
+        posed_gui._on_explorer_message({"type": "close"})
+        posed_gui.coord_mode_input.value = "Tip"
+        explorer.region_table.cache_clear()
+        explorer._coarse.clear()
+
+    @staticmethod
+    def _copy(gui, widget):
+        """The explorer's copy of one of the panel's widgets."""
+        def _walk(original, copy):
+            if original is widget:
+                return copy
+            if isinstance(original, pn.layout.ListPanel):
+                for o, c in zip(original, copy, strict=True):
+                    found = _walk(o, c)
+                    if found is not None:
+                        return found
+            return None
+
+        return _walk(gui.anatomy_pose_section, gui.atlas_explorer.controls)
+
+    # -- the copy of the controls -------------------------------------------
+
+    def test_the_explorer_holds_a_copy_of_the_placement_controls(self, posed_gui):
+        posed_gui.create_layout()
+        controls = posed_gui.atlas_explorer.controls
+
+        def _shape(obj):
+            if isinstance(obj, pn.layout.ListPanel):
+                return (type(obj).__name__, [_shape(child) for child in obj])
+            return (type(obj).__name__, obj.name if isinstance(obj, pn.widgets.Widget) else "")
+
+        assert controls is not posed_gui.anatomy_pose_section
+        assert _shape(controls) == _shape(posed_gui.anatomy_pose_section)
+        for widget in (posed_gui.tip_ap_input, posed_gui.coord_mode_input,
+                       posed_gui.bregma_relative_toggle, posed_gui.region_search_input,
+                       posed_gui.region_results, posed_gui.tilt_input):
+            copy = self._copy(posed_gui, widget)
+            assert type(copy) is type(widget) and copy is not widget
+
+    def test_without_the_atlas_dropdown_or_the_compute_and_clear_buttons(self, posed_gui):
+        posed_gui.create_layout()
+        controls = posed_gui.atlas_explorer.controls
+        assert not list(controls.select(pn.widgets.Button))
+        assert not list(controls.select(pn.widgets.Select))
+        labels = [w.name for w in controls.select(pn.widgets.Widget)]
+        assert "Atlas" not in labels and posed_gui.compute_anatomy_button.name not in labels
+
+    def test_the_copy_shows_up_with_the_overlay(self, posed_gui):
+        posed_gui.create_layout()
+        assert posed_gui.atlas_explorer.controls.visible is False
+        posed_gui.compute_anatomy_overlay()
+        assert posed_gui.atlas_explorer.controls.visible is True
+
+    def test_a_coordinate_typed_in_the_copy_moves_the_probe(self, posed_gui, explorer_open):
+        self._copy(posed_gui, posed_gui.tip_dv_input).value = 3500.0
+
+        assert posed_gui.tip_dv_input.value == 3500.0
+        assert [m["type"] for m in explorer_open] == ["pose"]
+        pose = explorer_open[0]
+        assert pose["markers"]["tip"] == [2500.0, 2500.0, 3500.0]
+        assert pose["probe"]["origin"] == [2500.0, 2500.0, 3500.0]
+        assert pose["markers"]["tip_label"] == [2500.0, 2500.0, 3500.0]
+        # The insertion point was found again before the explorer was told.
+        assert pose["markers"]["entry"] == list(posed_gui._entry_atlas_um())
+        assert pose["markers"]["entry_label"] == list(posed_gui._entry_label())
+        assert "coarse" not in pose and "regions" not in pose      # the atlas is not resent
+
+    def test_the_mode_chosen_in_the_copy_greys_out_the_same_fields(self, posed_gui, explorer_open):
+        self._copy(posed_gui, posed_gui.coord_mode_input).value = "Insertion"
+        assert posed_gui.coord_mode_input.value == "Insertion"
+        assert self._copy(posed_gui, posed_gui.tip_ap_input).disabled is True
+        assert self._copy(posed_gui, posed_gui.entry_ap_input).disabled is False
+        assert self._copy(posed_gui, posed_gui.tip_depth_input).disabled is False
+
+    def test_a_new_squish_reshapes_the_brain_in_the_explorer(self, posed_gui, explorer_open):
+        try:
+            self._copy(posed_gui, posed_gui.dv_squish_input).value = 0.5
+            pose = explorer_open[-1]
+            assert pose["type"] == "pose"
+            assert pose["to_atlas"]["matrix"][8] == pytest.approx(2.0)
+            assert pose["bounds"]["hi"][2] == pytest.approx(4975.0 * 0.5)
+            # Detail asked for from now on is read through the new warp.
+            assert posed_gui._explorer_context.warp == posed_gui._atlas_warp()
+        finally:
+            posed_gui.dv_squish_input.value = 1.0
+
+    def test_coordinates_relative_to_bregma_change_how_they_are_quoted(self, posed_gui,
+                                                                       explorer_open):
+        try:
+            self._copy(posed_gui, posed_gui.bregma_relative_toggle).value = True
+            pose = explorer_open[-1]
+            assert pose["display"]["relative_to"] == posed_gui._landmark_words()[0]
+            assert pose["markers"]["tip_label"] == [w.value for w in posed_gui._tip_inputs]
+        finally:
+            posed_gui.bregma_relative_toggle.value = False
+
+    def test_a_closed_explorer_is_told_nothing(self, posed_gui, explorer_open):
+        posed_gui._on_explorer_message({"type": "close"})
+        posed_gui.tip_dv_input.value = 3600.0
+        assert explorer_open == []
+
+    # -- "Move probe tip to cross" ------------------------------------------
+
+    def test_move_tip_puts_the_tip_at_the_cross(self, posed_gui, explorer_open):
+        posed_gui._on_explorer_message({"type": "move_tip", "point": [2600.0, 2300.0, 3400.0]})
+
+        assert [w.value for w in posed_gui._tip_inputs] == [2600.0, 2300.0, 3400.0]
+        assert explorer_open[-1]["type"] == "pose"
+        assert explorer_open[-1]["markers"]["tip"] == [2600.0, 2300.0, 3400.0]
+        # ... and the insertion point is back on the surface above it.
+        assert posed_gui.entry_ap_input.value == 2600.0
+        surface_dv = posed_gui._entry_atlas_um()[2]
+        assert 900.0 < surface_dv < 1100.0          # the fake brain starts 1 mm down
+        assert posed_gui.tip_depth_input.value == pytest.approx(3400.0 - surface_dv)
+
+    def test_move_tip_keeps_the_angles(self, posed_gui, explorer_open):
+        posed_gui.pitch_input.value = 15.0
+        posed_gui.shank_orientation_input.value = 40.0
+        try:
+            posed_gui._on_explorer_message({"type": "move_tip", "point": [2600.0, 2300.0, 3400.0]})
+            assert (posed_gui.pitch_input.value, posed_gui.shank_orientation_input.value) == (15.0, 40.0)
+            assert explorer_open[-1]["markers"]["tip"] == [2600.0, 2300.0, 3400.0]
+        finally:
+            posed_gui.pitch_input.value = 0.0
+            posed_gui.shank_orientation_input.value = 0.0
+
+    def test_move_tip_writes_the_fields_in_their_own_frame(self, posed_gui, explorer_open):
+        """Relative to bregma, the cross's atlas µm are not what the fields show."""
+        for widget, value in zip(
+                (posed_gui.bregma_ap_input, posed_gui.bregma_ml_input, posed_gui.bregma_dv_input),
+                (3000.0, 2500.0, 1000.0), strict=True):
+            widget.value = value
+        posed_gui.bregma_relative_toggle.value = True
+        try:
+            point = (2600.0, 2300.0, 3400.0)
+            posed_gui._on_explorer_message({"type": "move_tip", "point": list(point)})
+            assert tuple(w.value for w in posed_gui._tip_inputs) == pytest.approx(
+                posed_gui._to_display(point))
+            assert posed_gui._probe_placement().tip_um == pytest.approx(point)
+        finally:
+            posed_gui.bregma_relative_toggle.value = False
+
+    def test_move_tip_from_insertion_mode_switches_to_the_tip(self, posed_gui, explorer_open):
+        posed_gui.coord_mode_input.value = "Insertion"
+        posed_gui._on_explorer_message({"type": "move_tip", "point": [2600.0, 2300.0, 3400.0]})
+        assert posed_gui.coord_mode_input.value == "Tip"
+        assert [w.value for w in posed_gui._tip_inputs] == [2600.0, 2300.0, 3400.0]
+
+    @pytest.mark.parametrize("point", [
+        None, [1.0, 2.0], [1.0, 2.0, 3.0, 4.0], ["a", "b", "c"],
+        [float("nan"), 0.0, 0.0], [float("inf"), 0.0, 0.0], "abc", 5,
+    ])
+    def test_a_malformed_point_moves_nothing(self, posed_gui, explorer_open, point):
+        before = [w.value for w in posed_gui._tip_inputs]
+        posed_gui._on_explorer_message({"type": "move_tip", "point": point})
+        assert [w.value for w in posed_gui._tip_inputs] == before
+        assert explorer_open == []
+
+    # -- the legend -----------------------------------------------------------
+
+    def test_the_scene_quotes_the_tip_and_the_insertion_point(self, posed_gui, monkeypatch):
+        """The same numbers as under the locator figure's legend."""
+        sent = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", sent.append)
+        posed_gui.compute_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "open"})
+        try:
+            markers = sent[0]["markers"]
+            assert markers["tip_label"] == [2500.0, 2500.0, 4000.0]
+            depth = 4000.0 - posed_gui._entry_atlas_um()[2]
+            assert markers["entry_label"] == [2500.0, 2500.0, depth]    # AP, ML, depth
+            request = posed_gui._anatomy_request()
+            assert tuple(markers["tip_label"]) == request.tip_label
+            assert tuple(markers["entry_label"]) == request.entry_label
+        finally:
+            posed_gui._on_explorer_message({"type": "close"})
 
 
 class TestEnlargedLocatorFigure:

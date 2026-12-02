@@ -218,6 +218,38 @@ def _request(name, **overrides):
     return atlas_explorer.ExplorerRequest(**{**fields, **overrides})
 
 
+class TestPose:
+    """What is sent again when the probe or the atlas transformation changes."""
+
+    PARTS = ("to_atlas", "bounds", "display", "markers", "probe")
+
+    def test_it_is_the_part_of_a_scene_that_can_change(self, tiny_atlas):
+        request = _request(tiny_atlas.name)
+        scene = atlas_explorer.build_scene(request)
+        pose = atlas_explorer.build_pose(request, scene["shape"], scene["resolution"])
+        assert pose["type"] == "pose"
+        assert set(pose) == {"type", *self.PARTS}
+        for part in self.PARTS:
+            assert pose[part] == scene[part]
+
+    def test_it_does_not_read_the_atlas(self, isolated_brainglobe):
+        """An atlas that is nowhere on disk: the pose is arithmetic on the snapshot."""
+        warp = AtlasWarp(bregma_um=(0.0, 0.0, 0.0), dv_squish=0.5)
+        placement = ProbePlacement(tip_um=(50.0, 25.0, 30.0), warp=warp)
+        pose = atlas_explorer.build_pose(
+            _request("no_such_atlas_25um", placement=placement), [4, 4, 4], [RES, RES, RES])
+        assert pose["markers"]["tip"] == [50.0, 25.0, 30.0]
+        assert pose["to_atlas"]["matrix"][8] == pytest.approx(2.0)
+        assert pose["bounds"]["hi"] == pytest.approx([75.0, 75.0, 37.5])   # squished too
+
+    def test_the_box_is_the_one_read_from_the_atlas(self, tiny_atlas):
+        warp = AtlasWarp(bregma_um=(25.0, 25.0, 0.0), ap_squish=0.9, tilt_deg=10.0)
+        lo, hi = explorer.frame_bounds((4, 4, 4), (RES, RES, RES), warp)
+        expected_lo, expected_hi = explorer.stereotaxic_bounds(tiny_atlas.name, warp)
+        np.testing.assert_allclose(lo, expected_lo)
+        np.testing.assert_allclose(hi, expected_hi)
+
+
 class TestScene:
     def test_it_holds_what_the_browser_explores_with(self, tiny_atlas):
         scene = atlas_explorer.build_scene(_request(tiny_atlas.name))
@@ -236,7 +268,16 @@ class TestScene:
         assert scene["display"] == {"offset": [10.0, -20.0, 0.0], "sign": [-1.0, 1.0, 1.0],
                                     "relative_to": "bregma"}
         assert scene["markers"] == {"tip": [50.0, 25.0, 60.0], "entry": [50.0, 25.0, 25.0],
-                                    "bregma": [10.0, 20.0, 0.0], "bregma_label": "bregma (est.)"}
+                                    "bregma": [10.0, 20.0, 0.0], "bregma_label": "bregma (est.)",
+                                    "tip_label": None, "entry_label": None}
+
+    def test_the_legend_quotes_the_tip_and_the_insertion_point(self, tiny_atlas):
+        """As the coordinate fields read: not the stereotaxic µm the markers are drawn at."""
+        markers = atlas_explorer.build_scene(_request(
+            tiny_atlas.name, tip_label=(-40.0, 5.0, 60.0), entry_label=(-40.0, 5.0, 35.0)))["markers"]
+        assert markers["tip_label"] == [-40.0, 5.0, 60.0]
+        assert markers["entry_label"] == [-40.0, 5.0, 35.0]
+        assert markers["tip"] == [50.0, 25.0, 60.0]
 
     def test_a_browser_that_cannot_gunzip_gets_plain_bytes(self, tiny_atlas):
         coarse = atlas_explorer.build_scene(_request(tiny_atlas.name, gzip=False))["coarse"]
