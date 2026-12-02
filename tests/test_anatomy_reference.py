@@ -22,13 +22,6 @@ def test_reference_params_matches_by_prefix():
     # every allen_mouse_* variant resolves to the same entry
     assert reference_params("allen_mouse_bluebrain_barrels_25um") is not None
     assert isinstance(allen["source"], str) and allen["source"]  # provenance text
-    # both Waxholm-Space rats share the real, defined bregma
-    for name in ["whs_sd_rat_39um", "whs_sd_swc_female_rat_39um"]:
-        rat = reference_params(name)
-        assert rat["bregma_um"] == (14469.0, 10374.0, 2808.0)
-        assert rat["dv_squish"] == 1.0  # WHS already stereotaxically aligned
-        assert rat["defined"] is True   # real bregma, not an estimate
-        assert isinstance(rat["source"], str) and rat["source"]
     assert "defined" not in reference_params("allen_mouse_10um")  # Allen is an estimate
 
     # kim + ccfv2 are the same Allen adult template → Allen estimate transfers
@@ -47,6 +40,95 @@ def test_reference_params_matches_by_prefix():
         assert reference_params(name) is None
 
 
+WHS_ENTRY = {"bregma_um": (14682.0, 10439.0, 2876.0), "ap_squish": 1.0,
+             "ml_squish": 0.96, "dv_squish": 0.94, "tilt_deg": 4.9}
+ENHANCED_ENTRY = {**WHS_ENTRY, "bregma_um": (14682.0, 9964.5, 2876.0)}
+WARPED_ENTRY = {"bregma_um": (15210.0, 8989.5, 234.0), "ap_squish": 1.0,
+                "ml_squish": 1.0, "dv_squish": 1.0, "tilt_deg": 0.0}
+
+
+def _numbers(entry):
+    return {key: entry[key] for key in WHS_ENTRY}
+
+
+def test_the_waxholm_rats_share_one_fitted_entry():
+    """39 µm, 78 µm (the entry is in µm) and the female rat registered into WHS."""
+    for name in ["whs_sd_rat_39um", "whs_sd_rat_78um", "whs_sd_swc_female_rat_39um"]:
+        rat = reference_params(name)
+        assert _numbers(rat) == WHS_ENTRY
+        # A fit to a registration of the stereotaxic frame, not a point the
+        # atlas defines: the GUI must present it as an estimate.
+        assert not rat.get("defined")
+        assert "An estimate" in rat["source"]
+        # The atlas's own published bregma is named for what it is.
+        assert "Papp et al. 2014" in rat["source"]
+
+
+def test_each_of_pixelmaps_rat_atlases_has_its_own_entry():
+    enhanced = reference_params("rat_waxholm_enhanced_Beau2026")
+    warped = reference_params("rat_waxholm_enhanced_warped_Beau2026")
+
+    assert _numbers(enhanced) == ENHANCED_ENTRY
+    assert not enhanced.get("defined")       # the same kind of fit as whs_sd
+    assert "An estimate" in enhanced["source"]
+
+    assert _numbers(warped) == WARPED_ENTRY  # drawn in the stereotaxic frame
+    assert warped["defined"] is True
+    assert "no tilt or scaling applies" in warped["source"]
+
+
+def test_the_symmetric_atlas_does_not_share_the_waxholm_midline():
+    """Same tilt, squish, AP and DV — but its mirror plane is not WHS's midline.
+
+    rat_waxholm_enhanced_Beau2026 is drawn on a mirror-symmetrised copy of the
+    Waxholm MRI: bregma's ML is on its mirror plane, between the two central
+    voxels of a 512-voxel axis, while on the original grid the same tissue lies
+    475 µm further along ML.  One entry for both would put every coordinate
+    0.47 mm to one side.
+    """
+    enhanced = reference_params("rat_waxholm_enhanced_Beau2026")
+    whs = reference_params("whs_sd_rat_39um")
+    assert enhanced["bregma_um"][1] == 512 * 39.0 / 2 - 39.0 / 2 == 9964.5
+    assert whs["bregma_um"][1] - enhanced["bregma_um"][1] == pytest.approx(475.0, abs=1.0)
+    for key in ("ap_squish", "ml_squish", "dv_squish", "tilt_deg"):
+        assert enhanced[key] == whs[key]
+    assert (enhanced["bregma_um"][0], enhanced["bregma_um"][2]) == (
+        whs["bregma_um"][0], whs["bregma_um"][2])
+
+
+def test_the_warped_atlas_bregma_is_a_voxel_of_its_grid():
+    """(AP, ML, DV) = voxel (390, 230.5, 6) × 39 µm: on the mirror plane in ML."""
+    ap, ml, dv = reference_params("rat_waxholm_enhanced_warped_Beau2026")["bregma_um"]
+    assert (ap / 39.0, ml / 39.0, dv / 39.0) == (390.0, 230.5, 6.0)
+    assert ml == 462 * 39.0 / 2 - 39.0 / 2  # between the two central ML voxels
+
+
+def test_a_full_name_wins_over_a_shorter_key_it_starts_with(monkeypatch):
+    """``rat_waxholm_enhanced`` begins both names: neither may claim the other's entry.
+
+    Holds whatever the order of the table, which a first-match-wins loop over
+    it would not.
+    """
+    from pixelmap.anatomy import atlas as atlas_module
+
+    table = atlas_module._ATLAS_REFERENCE
+    short, long = "rat_waxholm_enhanced_Beau2026", "rat_waxholm_enhanced_warped_Beau2026"
+    for order in (list(table), list(reversed(table))):
+        monkeypatch.setattr(atlas_module, "_ATLAS_REFERENCE", {k: table[k] for k in order})
+        assert reference_params(short)["bregma_um"] == ENHANCED_ENTRY["bregma_um"]
+        assert reference_params(long)["bregma_um"] == WARPED_ENTRY["bregma_um"]
+
+    # ... and among prefixes, the longest one the name starts with.
+    monkeypatch.setattr(atlas_module, "_ATLAS_REFERENCE", {
+        "some_rat": {"bregma_um": (1.0, 1.0, 1.0)},
+        "some_rat_warped": {"bregma_um": (2.0, 2.0, 2.0)},
+    })
+    assert reference_params("some_rat_39um")["bregma_um"] == (1.0, 1.0, 1.0)
+    assert reference_params("some_rat_warped_39um")["bregma_um"] == (2.0, 2.0, 2.0)
+    assert reference_params("some_rat_warped")["bregma_um"] == (2.0, 2.0, 2.0)
+    assert reference_params("another_rat") is None
+
+
 def test_landmark_policy_names_the_species_landmark():
     # human + fish use the anterior commissure (AC-PC / fish-atlas zero)
     for name in ["allen_human_500um", "azba_zfish_4um", "mpin_zfish_1um",
@@ -55,7 +137,8 @@ def test_landmark_policy_names_the_species_landmark():
     # rodents (incl. non-Allen mice, vole, mole-rat) → bregma
     for name in ["osten_mouse_25um", "princeton_mouse_20um", "perens_lsfm_mouse_20um",
                  "australian_mouse_15um", "prairie_vole_25um", "african_molerat_20um",
-                 "swc_female_rat_50um"]:
+                 "swc_female_rat_50um", "rat_waxholm_enhanced_Beau2026",
+                 "rat_waxholm_enhanced_warped_Beau2026"]:
         assert landmark_policy(name) == "bregma"
     # cat → Horsley-Clarke interaural zero
     assert landmark_policy("csl_cat_500um") == "interaural"

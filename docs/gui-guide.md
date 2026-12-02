@@ -258,7 +258,7 @@ The anatomical overlay maps every electrode on your probe to a brain region from
 
 Once computed, the overlay draws **colored depth bands** behind each shank in the probe plot. Each band spans a contiguous stretch of electrodes that all fall within the same brain region, filled with that region's atlas color. Thin white boundaries mark the transitions between regions. Region acronyms (e.g. `CA1`, `DG-mo`, `VISp`) appear as labels beside their band. A **region legend** in the right panel lists every traversed region alphabetically by its Allen acronym, with the full region name alongside. Hovering over any electrode still shows its individual depth tooltip; the color bands are a background layer and do not interfere with selection.
 
-A **locator figure** above the legend shows three orthogonal brain-atlas slices — sagittal, coronal, and horizontal — taken through the probe tip, with the probe trajectory drawn in red. A red dot marks the tip; a black dot marks bregma (when bregma mode is active). Click the locator figure to open a full-screen lightbox with a high-resolution version, useful for reading fine region boundaries.
+A **locator figure** above the legend shows three orthogonal brain-atlas slices — sagittal, coronal, and horizontal — taken through the probe tip, with the probe trajectory drawn in red. A red dot marks the tip; a black dot marks bregma (when bregma mode is active). Click the locator figure to enlarge it to the size of the window, redrawn at high resolution, useful for reading fine region boundaries. Under it, **Advanced atlas explorer 🔎** opens an interactive version of the same three views: see [The advanced atlas explorer](#the-advanced-atlas-explorer).
 
 ### Example workflow
 
@@ -277,7 +277,7 @@ A **locator figure** above the legend shows three orthogonal brain-atlas slices 
 
 | Field | Units | Description |
 |---|---|---|
-| **Atlas** | — | [BrainGlobe](https://brainglobe.info) atlas identifier. Defaults to `allen_mouse_25um`. Any atlas in the BrainGlobe registry can be selected; undownloaded atlases are downloaded on first compute. |
+| **Atlas** | — | [BrainGlobe](https://brainglobe.info) atlas identifier. Defaults to `allen_mouse_25um`. Any atlas in the BrainGlobe registry can be selected; undownloaded atlases are downloaded on first compute. Two rat atlases that ship with PixelMap are listed with them (see [Rat atlases provided by PixelMap](#rat-atlases-provided-by-pixelmap)). |
 | **Tip AP / ML / DV** | µm (atlas) | Position of the probe's lowest electrode (shank 0 tip) in the atlas's canonical (AP, ML, DV) frame. AP increases anteriorly; ML increases to the right of midline; DV increases ventrally. In bregma mode these fields become stereotaxic offsets from the landmark (see below). |
 | **Pitch** | degrees | AP tilt of the probe shaft. `0` = perfectly vertical. Positive values tip the top of the probe forward (toward +AP). Corresponds to the rotation of the stereotaxic arm around the ML axis. |
 | **Yaw** | degrees | ML tilt of the probe shaft. `0` = perfectly vertical. Positive values tip the top of the probe to the right (toward +ML). Corresponds to rotation around the AP axis. |
@@ -341,7 +341,7 @@ The search needs the atlas's region list, so it is disabled until the atlas has 
 
 ### Bregma-relative coordinate mode
 
-**Coordinates relative to bregma** switches from absolute atlas coordinates to stereotaxic coordinates measured from a skull landmark. It is ticked by default for every atlas that comes with a located landmark (the Allen mouse atlases, the Waxholm rat, and atlases whose origin is a defined anterior commissure); untick it to type absolute atlas coordinates. The titles of the locator panels quote the tip in whichever of the two you are typing. When active, both the Tip and Entry AP/ML/DV fields accept offsets from bregma (or the anterior commissure, for non-rodent atlases) in µm, following the standard neuroscience convention: AP positive = anterior, ML positive = right of midline, DV positive = ventral (deeper).
+**Coordinates relative to bregma** switches from absolute atlas coordinates to stereotaxic coordinates measured from a skull landmark. It is ticked by default for every atlas that comes with a located landmark (the Allen mouse atlases, the Waxholm rat, PixelMap's own rat atlases, and atlases whose origin is a defined anterior commissure); untick it to type absolute atlas coordinates. The titles of the locator panels quote the tip in whichever of the two you are typing. When active, both the Tip and Entry AP/ML/DV fields accept offsets from bregma (or the anterior commissure, for non-rodent atlases) in µm, following the standard neuroscience convention: AP positive = anterior, ML positive = right of midline, DV positive = ventral (deeper).
 
 The landmark position is set by:
 
@@ -360,19 +360,36 @@ Some volumes, like the Allen mouse atlas, are not in stereotaxic coordinates: th
 
 The transformation reshapes the brain the probe sits in, and everything that shows the probe against the anatomy follows it together: the brain drawn in the locator figure, the brain surface used for the insertion point and the probe insertion depth, and the regions drawn along the shanks. The region at any depth on a shank is always the region under that point of the shank in the locator figure.
 
-#### Pre-filled bregma estimates
+#### Pre-filled bregma estimates and atlas transformations
 
 Bregma estimates are pre-loaded from published references for the following atlas families:
 
 - **Allen mouse atlases** (`allen_mouse_*`, `kim_mouse`, `ccfv2_mouse`, `ccfv2_fiber`, `allen_mouse_bluebrain_barrels`): bregma voxel from the cortex-lab / IBL estimate (the same value encoded in the Neuropixels Trajectory Explorer), DV squish 0.885 from the Toronto MRI scaling, AP tilt 13°. The Allen CCF has no anatomically defined bregma — this is an empirical estimate and is inherently approximate.
 
-- **Waxholm rat** (`whs_sd_rat`): bregma is explicitly defined by the Waxholm Space atlas (Papp et al. 2014). The pre-filled value was recovered from the atlas's published bregma voxel coordinates, mapped into BrainGlobe's reoriented frame, and validated against the anterior-commissure decussation (AP/DV agreement within ~0.1 mm). No DV squish or AP tilt is applied — the WHS atlas is already stereotaxically aligned.
+- **Waxholm rat** (`whs_sd_*`): the Paxinos atlas was registered onto the Waxholm MRI, which gives every point of the Waxholm brain its Paxinos stereotaxic coordinates. Bregma, tilt and squish were then fitted so that coordinates typed in PixelMap match those Paxinos coordinates as closely as possible: bregma **(14682, 10439, 2876) µm** (AP, ML, DV), AP tilt **4.9°**, ML squish **0.96**, DV squish **0.94**, AP squish 1. This bregma is where the Paxinos bregma falls on the Waxholm brain. The tilt is there because the scanned head is not in the flat-skull position (it is pitched by about 5°). The Waxholm atlas also publishes its own bregma (Papp et al. 2014 - (14469, 10374, 2808) µm). That published point lies 0.23 mm from the fitted bregma (0.21 mm anterior, 0.07 mm toward the animal's right, 0.07 mm dorsal). The values were fitted on `whs_sd_rat_39um`; they are also used for the 78 µm atlas and for `whs_sd_swc_female_rat_*`.
+
+- **`rat_waxholm_enhanced_Beau2026`**: the same brain as `whs_sd_39um` with enhanced region annotations (higher granularity, e.g. brainstem nuclei and cerebellar lobules are defined; Maxime Beau, 2026, Brody lab), so a similar bregma and atlas transformations as above. Its bregma is **(14682, 9964.5, 2876) µm**: it differs from the Waxholm rat's in ML only, because this atlas is drawn on a mirror-symmetric version of the Waxholm MRI, whose midline is at the centre of the volume.
+
+- **`rat_waxholm_enhanced_warped_Beau2026`**: the `rat_waxholm_enhanced_Beau2026` atlas resampled into Paxinos coordinates, so bregma is simply the Paxinos bregma, at **(15210, 8989.5, 234) µm** from the atlas' corner, and no transform is applied as Paxinos' coordinates are already in flat-skull stereotaxic coordinates.
 
 - **Other atlases**: if no pre-filled estimate is available (developmental atlases, LSFM templates, non-standard spaces), the bregma fields default to 0 and must be filled in manually.
 
 :::{note}
 The bregma estimates are editable defaults, not ground truth. Individual animals, skull preparation techniques, and the inherent ambiguity of bregma as a skull landmark all introduce variability of 0.1–0.5 mm. If your implant anatomy allows it, verifying against a histological reference section is always preferable to relying on atlas-level estimates alone.
 :::
+
+### Rat atlases provided by PixelMap
+
+Besides the BrainGlobe atlases, PixelMap provides two rat atlases of its own: `rat_waxholm_enhanced_Beau2026` and `rat_waxholm_enhanced_warped_Beau2026`. The two hold the same regions, with the same ids: an enhanced parcellation of the rat brain — the regions of the Waxholm atlas with finer subdivisions inside them, cerebellar lobules, and cerebellar, hippocampal and olfactory layers. They differ in the shape the brain is drawn in:
+
+- Choose **`rat_waxholm_enhanced_warped_Beau2026`** to work with stereotaxic coordinates typed from bregma. It is drawn on a regular grid of the flat-skull stereotaxic frame of the rat, so those coordinates are exact there, and a probe is a straight line of the volume.
+- Choose **`rat_waxholm_enhanced_Beau2026`** to see the regions on the MRI brain's own shape (a mirror-symmetric version of the Waxholm Space MRI template). Typed coordinates are approximate there, as they are on the Waxholm atlas (`whs_sd_rat_*`): about 0.2 mm off (median), 0.5 mm at the 95th percentile. So for a small target, move the tip to the region with [**Move probe tip to...**](#move-probe-tip-to-a-region) rather than typing its coordinates.
+
+Selecting either fills in its bregma, squish and tilt and ticks **Coordinates relative to bregma**; nothing else has to be set.
+
+These atlases ship with PixelMap: they are part of the package, so they are in the atlas dropdown from the start, with nothing to download or install, and they work without an internet connection.
+
+Both are unpublished (Beau M, 2026; a description will follow in a later publication). Template and frame: Waxholm Space atlas of the Sprague Dawley rat brain (Papp EA et al. 2014, NeuroImage 97:374; Kleven H et al. 2023, Nat Methods 20:1822, <https://doi.org/10.1038/s41592-023-02034-3>), CC BY-SA 4.0.
 
 ### The locator figure
 
@@ -388,7 +405,73 @@ Each panel is colored using the atlas's own region color palette at 60% opacity,
 
 If the tip falls outside the atlas volume on a given view, that panel falls back to a whole-brain silhouette so it is never blank.
 
-**Click the locator figure** to open a full-screen lightbox with a high-resolution (300 dpi) rendering. This is especially useful for reading fine boundaries in dense regions like hippocampus or thalamus. Click anywhere outside the image to dismiss the lightbox.
+**Click the locator figure** to enlarge it: it fills the browser window and is redrawn at three times the resolution of the side panel (600 dpi), with smooth region borders. This is especially useful for reading fine boundaries in dense regions like hippocampus or thalamus, and on the rat atlases, whose brain is large for the panel. Click anywhere to dismiss it.
+
+The enlarged figure is still a picture of the three slices through the tip. To look anywhere else in the atlas, or closer, open the explorer.
+
+### The advanced atlas explorer
+
+**Advanced atlas explorer 🔎**, under the locator figure, opens a view of the atlas that fills the window, with the same three sections and the probe in place.
+
+```{figure} _static/atlas_explorer_button.png
+:alt: The Advanced atlas explorer button, under the locator figure and its legend in the anatomical overlay panel
+:width: 345px
+
+The button sits under the locator figure, once an overlay has been computed.
+```
+
+It starts with its cross on the probe tip. The probe can be moved, and the atlas transformation changed, without leaving it (see [Moving the probe from the explorer](#moving-the-probe-from-the-explorer)); the atlas itself and the electrode selection are those of the main window, as they were when the explorer was opened.
+
+```{figure} _static/atlas_explorer_overview.png
+:alt: The advanced atlas explorer as it opens, showing sagittal, coronal and horizontal sections of the Allen mouse atlas with a four-shank probe, the probe-placement controls on the left and the legend in the middle
+:width: 100%
+
+The explorer as it opens, here on `allen_mouse_25um` with a four-shank 2.0 probe. The three views are the sections through the cross, which starts on the probe tip (red circle); the blue diamond is the insertion point and the black circle bregma. On the left, the copy of the probe-placement controls. The white panel between the views names the region at the cross and under the pointer, gives the size of the view, and holds the legend, with the coordinates of the tip and of the insertion point.
+```
+
+| To | Do |
+|----|----|
+| Move through the atlas | Drag the **cross** on any of the three views (or click where it should go). The other two views follow: each view is the section through the cross, as in FIJI's orthogonal views. |
+| Name a region | Hover over it. Its acronym and full name appear next to the pointer, and its coordinates in the panel between the views, counted the same way as in the coordinate fields (from bregma when *Coordinates relative to bregma* is on). |
+| Zoom | Scroll over a view. The zoom is centred on the pointer and shared by the three views, which keep the same scale. `+` and `−` zoom on the centre of the view. |
+| Pan | Hold `Shift` and drag, or drag with the right mouse button. |
+| Go back to the probe | **Go to probe tip** (`T`) puts the cross on the tip. **Whole brain** (`F`) shows the whole brain again. |
+| Bring the probe to the cross | **Move probe tip to cross** puts the probe's tip (its lowest electrode) where the cross is. |
+| Close | **Close**, or `Esc`. |
+
+**Resolution follows the zoom.** While you drag or scroll, the views are drawn from a lighter copy of the atlas held by your browser, so they follow the pointer without delay; as soon as you stop, they sharpen to the atlas's own resolution for what is on screen. Zoomed in far enough, the squares you see are the atlas's voxels (39 µm on the Waxholm rat atlases, 10 to 100 µm on the mouse atlases, depending on the one selected): there is nothing finer to show.
+
+**The probe is drawn to scale.** Seen from afar a shank would be thinner than a pixel, so each is drawn as a line (red, as in the locator figure) to stay visible. Once the view is about a centimetre across or less, the shanks are drawn at their real size: 70 µm wide and 24 µm thick, with the tapered tip, and, a little closer, each electrode as a 12 µm square, the selected ones in red. A view that looks at the shanks edge-on shows their thickness, not their width. As in the locator figure, the part of a shank that is out of the plane of a section is projected onto it. The tip, the insertion point and bregma are marked as in the locator figure, and a scale bar in each view gives the size.
+
+```{figure} _static/atlas_explorer_closeup.png
+:alt: The explorer zoomed in on the probe tip, with the four shanks drawn at their real size in the coronal view and a label naming the region under the pointer
+:width: 100%
+
+Zoomed in on the tips (each view is now 1 to 1.6 mm across). The coronal view faces the shanks, 70 µm wide and 250 µm apart; the sagittal view sees them edge-on, 24 µm thick, leaning with the 12° pitch. The dark label names the region under the pointer, also given with its coordinates in the panel beside it.
+```
+
+Scroll in further and the electrodes appear:
+
+```{figure} _static/atlas_explorer_electrodes.png
+:alt: Two shanks seen closer in the coronal view, each electrode drawn as a small square, the selected ones in red
+:width: 420px
+
+Closer still, each electrode is a 12 µm square, red when it is part of the selection. The steps in the region borders are the atlas's own 25 µm voxels.
+```
+
+With an [atlas transformation](#atlas-transformation), the explorer shows the squished and tilted brain, like the locator figure.
+
+The **legend**, in the panel between the views, quotes the probe tip (AP, ML, DV) and the insertion point (AP, ML, depth along the shank) in µm, as the coordinate fields read them, like the legend of the locator figure.
+
+#### Moving the probe from the explorer
+
+The explorer covers the main window, so it carries its own copy of the anatomy panel's probe-placement controls, on its left: the Tip / Insertion switch, the tip, insertion and angle fields, *Coordinates relative to bregma* and the bregma fields, *Move probe tip to...* (the region search) and the atlas transformation. They are the same controls, laid out the same way, and the two sets are tied together: a value typed in either is in both, and the probe, the regions on the shanks and the locator figure behind the explorer are updated as usual. The atlas dropdown and the Compute / Clear buttons are not there: close the explorer to change atlas. **Hide probe controls** makes room for the views; it is hidden to start with in a narrow window.
+
+The views follow every change straight away: the probe is redrawn where it now is, and after a new squish or tilt the brain is redrawn in its new shape, then sharpened again.
+
+**Move probe tip to cross** is the quickest way to place a probe by eye: drag the cross to the target in the three views, then press it. The tip (the lowest electrode of shank 0) goes to the cross; pitch, yaw and roll are kept, and the insertion point is found again on the brain surface. As with the region search, if the coordinates were being entered by insertion point, entry switches to **Tip**, since the tip is what was moved.
+
+While typing in a field the keyboard shortcuts are off, so `-` starts a negative coordinate rather than zooming out; click a view to get them back.
 
 ### Region legend
 

@@ -1942,6 +1942,145 @@ class TestBregmaRelativeByDefault:
             posed_gui.atlas_name_input.value = FAKE_ATLAS
 
 
+class TestRatAtlasDefaults:
+    """Selecting a rat atlas with a reference entry sets up its whole transformation.
+
+    The entry *is* the default: bregma, the three squishes and the tilt are
+    filled from it and "relative to bregma" is ticked, so nothing else has to
+    be set before typing stereotaxic coordinates.
+    """
+
+    ENHANCED = "rat_waxholm_enhanced_Beau2026"
+    WARPED = "rat_waxholm_enhanced_warped_Beau2026"
+    WAXHOLM = "whs_sd_rat_39um"
+
+    @pytest.fixture
+    def select(self, posed_gui):
+        """Pick an atlas the way the dropdown does; back to the fake one after."""
+        options = list(posed_gui.atlas_name_input.options)
+
+        def _select(name):
+            if name not in posed_gui.atlas_name_input.options:
+                posed_gui.atlas_name_input.options = [*options, name]
+            posed_gui.atlas_name_input.value = name
+            return posed_gui
+
+        yield _select
+        posed_gui.atlas_name_input.value = FAKE_ATLAS
+        posed_gui.atlas_name_input.options = options
+
+    @staticmethod
+    def _fields(gui):
+        return {
+            "bregma_um": (gui.bregma_ap_input.value, gui.bregma_ml_input.value,
+                          gui.bregma_dv_input.value),
+            "ap_squish": gui.ap_squish_input.value,
+            "ml_squish": gui.ml_squish_input.value,
+            "dv_squish": gui.dv_squish_input.value,
+            "tilt_deg": gui.tilt_input.value,
+        }
+
+    @pytest.mark.parametrize("name", [ENHANCED, WARPED, WAXHOLM])
+    def test_the_fields_are_filled_from_the_entry(self, select, name):
+        gui = select(name)
+        entry = atlas_module.reference_params(name)
+        assert self._fields(gui) == {key: entry[key] for key in self._fields(gui)}
+        assert gui.bregma_relative_toggle.value is True
+        assert gui.bregma_relative_toggle.name == "Coordinates relative to bregma"
+        assert [w.value for w in gui._tip_inputs] == [0.0, 0.0, 4000.0]
+
+    def test_the_half_voxel_of_the_mirror_plane_survives_the_fields(self, select):
+        """Bregma's ML is between two voxels on both of PixelMap's atlases."""
+        assert select(self.ENHANCED).bregma_ml_input.value == 9964.5
+        assert select(self.WARPED).bregma_ml_input.value == 8989.5
+
+    def test_the_warped_atlas_is_read_without_any_transformation(self, select):
+        gui = select(self.WARPED)
+        assert gui._atlas_warp() is None  # the identity: no squish, no tilt
+        assert gui._probe_placement().warp is None
+        assert gui._origin_spec(self.WARPED)["status"] == "defined"
+        hint = gui.bregma_hint.value
+        assert hint.startswith("✓ <b>Bregma (defined, not an estimate)</b>")
+        assert "drawn in the flat-skull stereotaxic frame" in hint
+        # A typed coordinate is the atlas coordinate, up to the bregma offset.
+        # 1 mm anterior, 0.5 mm to the right, 3 mm deep from (15210, 8989.5, 234).
+        gui.tip_ap_input.value, gui.tip_ml_input.value, gui.tip_dv_input.value = (
+            1000.0, -500.0, 3000.0)
+        assert gui._probe_placement().to_atlas(np.array([[0.0, 0.0]]))[0].tolist() == [
+            14210.0, 8489.5, 3234.0]
+
+    @pytest.mark.parametrize("name", [ENHANCED, WAXHOLM])
+    def test_the_waxholm_based_atlases_show_as_an_estimate(self, select, name):
+        gui = select(name)
+        assert gui._origin_spec(name)["status"] == "estimate"
+        warp = gui._atlas_warp()
+        assert (warp.ap_squish, warp.ml_squish, warp.dv_squish, warp.tilt_deg) == (
+            1.0, 0.96, 0.94, 4.9)
+        assert warp.bregma_um == atlas_module.reference_params(name)["bregma_um"]
+        hint = gui.bregma_hint.value
+        assert hint.startswith("⚠ <b>Bregma, tilt and squish: an estimate</b>")
+        assert atlas_module.reference_params(name)["source"] in hint  # the source text
+        assert "from A least-squares" not in hint  # whole sentences, not "from …"
+
+    def test_the_locator_legend_only_calls_a_fitted_bregma_an_estimate(self, select):
+        def _bregma_entry(gui):
+            gui.compute_anatomy_overlay()
+            return gui._locator_fig.axes[3].get_legend().get_texts()[-1].get_text()
+
+        assert _bregma_entry(select(self.WARPED)) == "bregma"
+        assert _bregma_entry(select(self.ENHANCED)) == "bregma (est.)"
+        assert _bregma_entry(select(self.WAXHOLM)) == "bregma (est.)"
+        assert _bregma_entry(select("allen_mouse_25um")) == "bregma (est.)"
+
+    def test_the_mouse_hint_is_worded_as_before(self, select):
+        gui = select("allen_mouse_25um")
+        assert gui.bregma_hint.value.startswith("⚠ <b>Bregma estimate (rough)</b> — from the ")
+
+
+class TestAShippedAtlasThatCannotBeOpenedIsReportedPlainly:
+    """An atlas that ships with PixelMap, its files missing: a notification."""
+
+    def test_the_user_is_told_what_is_missing(self, served, monkeypatch):
+        from pixelmap.anatomy.extra_atlases import ExtraAtlasError
+
+        gui, session = served
+        message = ("'some_shipped_atlas' ships with PixelMap, but its files are "
+                   "missing from this installation. Reinstall PixelMap.")
+        shown = []
+        monkeypatch.setattr(atlas_module, "is_downloaded", lambda name: False)
+
+        def _no_files(name):
+            raise ExtraAtlasError(message)
+
+        monkeypatch.setattr(atlas_module, "ensure_downloaded", _no_files)
+        monkeypatch.setattr(
+            gui_module, "_notify", lambda level, text, **kwargs: shown.append((level, text)))
+
+        asyncio.run(session.with_document_locked(gui._on_compute_anatomy_click, None))
+
+        assert shown == [("error", message)]  # its own words, not "check your connection"
+        assert gui.compute_anatomy_button.disabled is False
+        assert gui.compute_anatomy_button.name == "Download & compute atlas 🧠 ⏳"
+        assert gui._anatomy_overlay_active is False
+
+    def test_a_network_failure_still_says_to_check_the_connection(self, served, monkeypatch):
+        gui, session = served
+        shown = []
+        monkeypatch.setattr(atlas_module, "is_downloaded", lambda name: False)
+
+        def _boom(name):
+            raise ConnectionError("atlas host unreachable")
+
+        monkeypatch.setattr(atlas_module, "ensure_downloaded", _boom)
+        monkeypatch.setattr(
+            gui_module, "_notify", lambda level, text, **kwargs: shown.append((level, text)))
+
+        asyncio.run(session.with_document_locked(gui._on_compute_anatomy_click, None))
+
+        assert shown == [
+            ("error", f"Could not download '{FAKE_ATLAS}'. Check your connection and retry.")]
+
+
 class TestLocatorLegendQuotesTheFields:
     """The legend writes the tip and insertion point exactly as the fields show them."""
 
@@ -2008,3 +2147,448 @@ class TestExplanationsSitBehindHoverIcons:
         layout = posed_gui.create_layout()
         rows = [r for r in layout.select(pn.Row) if posed_gui.atlas_transform_hint in r.objects]
         assert len(rows) == 1 and rows[0].objects[0] is posed_gui.atlas_transform_title
+
+
+class TestAtlasExplorer:
+    """The explorer's button, and the three messages the GUI answers.
+
+    What the replies hold is tested in ``test_anatomy_explorer.py``; this is
+    the GUI's part: what it snapshots, that the reads leave the event loop,
+    and that a view on the move is not sent pictures of where it was.
+    """
+
+    @pytest.fixture
+    def sent(self, posed_gui, monkeypatch):
+        from pixelmap.anatomy import explorer
+
+        explorer.region_table.cache_clear()
+        explorer._coarse.clear()
+        messages = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", messages.append)
+        yield messages
+        posed_gui._on_explorer_message({"type": "close"})
+        explorer.region_table.cache_clear()
+        explorer._coarse.clear()
+
+    def test_the_button_sits_under_the_locator_figure(self, posed_gui):
+        section = list(posed_gui.anatomy_locator_section)
+        assert section == [posed_gui.anatomy_locator, posed_gui.atlas_explorer]
+        assert posed_gui.atlas_explorer.label.startswith("Advanced atlas explorer")
+        assert posed_gui.anatomy_locator_section.visible is False
+        posed_gui.compute_anatomy_overlay()
+        assert posed_gui.anatomy_locator_section.visible is True
+
+    def test_open_sends_the_scene_of_the_current_pose(self, posed_gui, sent):
+        posed_gui.compute_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "open", "gzip": True})
+
+        assert [m["type"] for m in sent] == ["scene"]
+        scene = sent[0]
+        assert scene["atlas"] == FAKE_ATLAS and scene["shape"] == [200, 200, 200]
+        assert scene["markers"]["tip"] == [2500.0, 2500.0, 4000.0]
+        assert scene["markers"]["entry"] == list(posed_gui._entry_atlas_um())
+        assert scene["regions"]["acronyms"][2:] == ["DEEP", "SUP"]
+        assert scene["display"] == {"offset": [0.0, 0.0, 0.0], "sign": [1.0, 1.0, 1.0],
+                                    "relative_to": None}
+        probe = scene["probe"]
+        assert probe["origin"] == [2500.0, 2500.0, 4000.0]
+        assert len(probe["x"]) == len(posed_gui.positions_df)
+        assert probe["tip_length"] > 0
+        assert sum(probe["selected"]) == len(posed_gui.electrodes.selected) > 0
+        context = posed_gui._explorer_context
+        assert (context.atlas_name, context.warp, context.gzip) == (FAKE_ATLAS, None, True)
+        assert context.shape == (200, 200, 200) and context.resolution == (25.0, 25.0, 25.0)
+
+    def test_the_scene_marks_the_selected_electrodes(self, posed_gui, sent):
+        first = posed_gui.positions_df.iloc[0]
+        chosen = Electrode(int(first["shank"]), int(first["electrode"]))
+        assert chosen in posed_gui.electrodes.selected   # the preset the GUI opens with
+        posed_gui.electrodes.deselect(chosen)
+        try:
+            posed_gui._on_explorer_message({"type": "open"})
+        finally:
+            posed_gui.electrodes.select(chosen)
+        selected = sent[0]["probe"]["selected"]
+        assert selected[0] == 0 and selected[1] == 1
+        assert sum(selected) == len(posed_gui.electrodes.selected) - 1
+
+    def test_coordinates_are_shown_as_the_fields_show_them(self, posed_gui, sent):
+        """Relative to bregma: AP counts forward from it, ML and DV away from it."""
+        for widget, value in zip(
+                (posed_gui.bregma_ap_input, posed_gui.bregma_ml_input, posed_gui.bregma_dv_input),
+                (3000.0, 2500.0, 1000.0), strict=True):
+            widget.value = value
+        posed_gui.bregma_relative_toggle.value = True
+        try:
+            posed_gui._on_explorer_message({"type": "open"})
+            display = sent[0]["display"]
+            assert display["relative_to"] == posed_gui._landmark_words()[0]
+            for point in ((0.0, 0.0, 0.0), (1234.0, -50.0, 777.0)):
+                shown = tuple(display["offset"][c] + display["sign"][c] * point[c]
+                              for c in range(3))
+                assert shown == pytest.approx(posed_gui._to_display(point))
+            assert display["sign"] == [-1.0, 1.0, 1.0]
+        finally:
+            posed_gui.bregma_relative_toggle.value = False
+
+    def test_the_atlas_warp_reaches_the_scene_and_the_details(self, posed_gui, sent):
+        posed_gui.dv_squish_input.value = 0.5
+        try:
+            posed_gui._on_explorer_message({"type": "open"})
+            assert sent[0]["to_atlas"]["matrix"][8] == pytest.approx(2.0)
+            assert posed_gui._explorer_context.warp == posed_gui._atlas_warp()
+        finally:
+            posed_gui.dv_squish_input.value = 1.0
+
+    def test_detail_is_answered_with_labels(self, posed_gui, sent):
+        posed_gui._on_explorer_message({"type": "open", "gzip": False})
+        posed_gui._on_explorer_message({"type": "detail", "token": 3, "views": [
+            {"view": 1, "fixed": 2500.0, "x0": 0.0, "y0": 2900.0, "pitch": 25.0,
+             "width": 2, "height": 4}]})
+
+        reply = sent[-1]
+        assert reply["type"] == "detail" and reply["token"] == 3
+        labels = np.frombuffer(reply["views"][0]["data"], dtype="<u2").reshape(4, 2)
+        # DV 2900 … 2975 µm: the border between SUP (above) and DEEP at 3000.
+        assert labels[:, 0].tolist() == [3, 3, 3, 3]
+        deeper = {**reply["views"][0], "y0": 2950.0}
+        del deeper["data"], deeper["gzip"]
+        posed_gui._on_explorer_message({"type": "detail", "token": 4, "views": [deeper]})
+        labels = np.frombuffer(sent[-1]["views"][0]["data"], dtype="<u2").reshape(4, 2)
+        assert labels[:, 0].tolist() == [3, 3, 2, 2]
+
+    def test_detail_without_an_open_explorer_is_ignored(self, posed_gui, sent):
+        posed_gui._on_explorer_message({"type": "detail", "token": 1, "views": []})
+        assert sent == []
+
+    def test_a_failed_read_leaves_the_view_as_it_is(self, posed_gui, sent, monkeypatch):
+        posed_gui._on_explorer_message({"type": "open"})
+
+        def _boom(*args, **kwargs):
+            raise OSError("disk went away")
+
+        monkeypatch.setattr(gui_module, "build_detail", _boom)
+        posed_gui._on_explorer_message({"type": "detail", "token": 9, "views": [{}]})
+        assert sent[-1] == {"type": "detail", "token": 9, "views": []}
+        assert posed_gui._explorer_serving is False
+
+    def test_an_atlas_that_is_not_local_is_reported_in_the_explorer(self, posed_gui, sent,
+                                                                    monkeypatch):
+        monkeypatch.setattr(atlas_module, "is_downloaded", lambda name=FAKE_ATLAS: False)
+        posed_gui._on_explorer_message({"type": "open"})
+        assert [m["type"] for m in sent] == ["error"]
+        assert "not downloaded" in sent[0]["message"]
+        assert posed_gui._explorer_context is None
+
+    def test_atlas_reads_leave_the_event_loop(self, served, sent, monkeypatch):
+        gui, session = served
+        loop_thread = threading.get_ident()
+        threads = {}
+        scene, detail = gui_module.build_scene, gui_module.build_detail
+
+        def _scene(request):
+            threads["scene"] = threading.get_ident()
+            return scene(request)
+
+        def _detail(*args, **kwargs):
+            threads["detail"] = threading.get_ident()
+            return detail(*args, **kwargs)
+
+        monkeypatch.setattr(gui_module, "build_scene", _scene)
+        monkeypatch.setattr(gui_module, "build_detail", _detail)
+        gui._explorer_open_request = gui._explorer_request()
+        asyncio.run(session.with_document_locked(gui._open_explorer))
+        gui._explorer_pending = {"type": "detail", "token": 1, "views": []}
+        asyncio.run(session.with_document_locked(gui._serve_explorer))
+
+        assert [m["type"] for m in sent] == ["scene", "detail"]
+        assert threads["scene"] != loop_thread and threads["detail"] != loop_thread
+
+    def test_only_the_latest_detail_request_is_served(self, served, sent, monkeypatch):
+        """A view on the move: what it asked for a moment ago is no use to it."""
+        gui, session = served
+        gui._on_explorer_message({"type": "open"})
+        sent.clear()
+        served_tokens = []
+        detail = gui_module.build_detail
+
+        def _detail(atlas_name, warp, message, **kwargs):
+            served_tokens.append(message["token"])
+            if message["token"] == 1:
+                # Two more arrive while the first is being read.
+                gui._explorer_pending = {"type": "detail", "token": 2, "views": []}
+                gui._explorer_pending = {"type": "detail", "token": 3, "views": []}
+            return detail(atlas_name, warp, message, **kwargs)
+
+        monkeypatch.setattr(gui_module, "build_detail", _detail)
+        gui._explorer_pending = {"type": "detail", "token": 1, "views": []}
+        asyncio.run(session.with_document_locked(gui._serve_explorer))
+
+        assert served_tokens == [1, 3]
+        assert [m["token"] for m in sent] == [1, 3]
+
+    def test_the_explorer_shares_a_few_slots_across_sessions(self):
+        async def _slots():
+            return gui_module._explorer_slots(), gui_module._explorer_slots()
+
+        first, again = asyncio.run(_slots())
+        assert first is again
+        assert first._value == gui_module._EXPLORER_CONCURRENCY <= 4
+
+
+class TestExplorerFollowsTheProbe:
+    """The explorer covers the anatomy panel, so it carries a copy of its controls.
+
+    Whatever they change — and the *Move probe tip to cross* button — reaches
+    the open explorer as a ``pose``: the probe, the landmark and the atlas
+    transformation, without the atlas being sent again.
+    """
+
+    @pytest.fixture
+    def explorer_open(self, posed_gui, monkeypatch):
+        """The overlay computed, the explorer open; yields what it is sent from then on."""
+        from pixelmap.anatomy import explorer
+
+        explorer.region_table.cache_clear()
+        explorer._coarse.clear()
+        messages = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", messages.append)
+        posed_gui.create_layout()
+        posed_gui.compute_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "open"})
+        assert [m["type"] for m in messages] == ["scene"]
+        messages.clear()
+        yield messages
+        posed_gui._on_explorer_message({"type": "close"})
+        posed_gui.coord_mode_input.value = "Tip"
+        explorer.region_table.cache_clear()
+        explorer._coarse.clear()
+
+    @staticmethod
+    def _copy(gui, widget):
+        """The explorer's copy of one of the panel's widgets."""
+        def _walk(original, copy):
+            if original is widget:
+                return copy
+            if isinstance(original, pn.layout.ListPanel):
+                for o, c in zip(original, copy, strict=True):
+                    found = _walk(o, c)
+                    if found is not None:
+                        return found
+            return None
+
+        return _walk(gui.anatomy_pose_section, gui.atlas_explorer.controls)
+
+    # -- the copy of the controls -------------------------------------------
+
+    def test_the_explorer_holds_a_copy_of_the_placement_controls(self, posed_gui):
+        posed_gui.create_layout()
+        controls = posed_gui.atlas_explorer.controls
+
+        def _shape(obj):
+            if isinstance(obj, pn.layout.ListPanel):
+                return (type(obj).__name__, [_shape(child) for child in obj])
+            return (type(obj).__name__, obj.name if isinstance(obj, pn.widgets.Widget) else "")
+
+        assert controls is not posed_gui.anatomy_pose_section
+        assert _shape(controls) == _shape(posed_gui.anatomy_pose_section)
+        for widget in (posed_gui.tip_ap_input, posed_gui.coord_mode_input,
+                       posed_gui.bregma_relative_toggle, posed_gui.region_search_input,
+                       posed_gui.region_results, posed_gui.tilt_input):
+            copy = self._copy(posed_gui, widget)
+            assert type(copy) is type(widget) and copy is not widget
+
+    def test_without_the_atlas_dropdown_or_the_compute_and_clear_buttons(self, posed_gui):
+        posed_gui.create_layout()
+        controls = posed_gui.atlas_explorer.controls
+        assert not list(controls.select(pn.widgets.Button))
+        assert not list(controls.select(pn.widgets.Select))
+        labels = [w.name for w in controls.select(pn.widgets.Widget)]
+        assert "Atlas" not in labels and posed_gui.compute_anatomy_button.name not in labels
+
+    def test_the_copy_shows_up_with_the_overlay(self, posed_gui):
+        posed_gui.create_layout()
+        assert posed_gui.atlas_explorer.controls.visible is False
+        posed_gui.compute_anatomy_overlay()
+        assert posed_gui.atlas_explorer.controls.visible is True
+
+    def test_a_coordinate_typed_in_the_copy_moves_the_probe(self, posed_gui, explorer_open):
+        self._copy(posed_gui, posed_gui.tip_dv_input).value = 3500.0
+
+        assert posed_gui.tip_dv_input.value == 3500.0
+        assert [m["type"] for m in explorer_open] == ["pose"]
+        pose = explorer_open[0]
+        assert pose["markers"]["tip"] == [2500.0, 2500.0, 3500.0]
+        assert pose["probe"]["origin"] == [2500.0, 2500.0, 3500.0]
+        assert pose["markers"]["tip_label"] == [2500.0, 2500.0, 3500.0]
+        # The insertion point was found again before the explorer was told.
+        assert pose["markers"]["entry"] == list(posed_gui._entry_atlas_um())
+        assert pose["markers"]["entry_label"] == list(posed_gui._entry_label())
+        assert "coarse" not in pose and "regions" not in pose      # the atlas is not resent
+
+    def test_the_mode_chosen_in_the_copy_greys_out_the_same_fields(self, posed_gui, explorer_open):
+        self._copy(posed_gui, posed_gui.coord_mode_input).value = "Insertion"
+        assert posed_gui.coord_mode_input.value == "Insertion"
+        assert self._copy(posed_gui, posed_gui.tip_ap_input).disabled is True
+        assert self._copy(posed_gui, posed_gui.entry_ap_input).disabled is False
+        assert self._copy(posed_gui, posed_gui.tip_depth_input).disabled is False
+
+    def test_a_new_squish_reshapes_the_brain_in_the_explorer(self, posed_gui, explorer_open):
+        try:
+            self._copy(posed_gui, posed_gui.dv_squish_input).value = 0.5
+            pose = explorer_open[-1]
+            assert pose["type"] == "pose"
+            assert pose["to_atlas"]["matrix"][8] == pytest.approx(2.0)
+            assert pose["bounds"]["hi"][2] == pytest.approx(4975.0 * 0.5)
+            # Detail asked for from now on is read through the new warp.
+            assert posed_gui._explorer_context.warp == posed_gui._atlas_warp()
+        finally:
+            posed_gui.dv_squish_input.value = 1.0
+
+    def test_coordinates_relative_to_bregma_change_how_they_are_quoted(self, posed_gui,
+                                                                       explorer_open):
+        try:
+            self._copy(posed_gui, posed_gui.bregma_relative_toggle).value = True
+            pose = explorer_open[-1]
+            assert pose["display"]["relative_to"] == posed_gui._landmark_words()[0]
+            assert pose["markers"]["tip_label"] == [w.value for w in posed_gui._tip_inputs]
+        finally:
+            posed_gui.bregma_relative_toggle.value = False
+
+    def test_a_closed_explorer_is_told_nothing(self, posed_gui, explorer_open):
+        posed_gui._on_explorer_message({"type": "close"})
+        posed_gui.tip_dv_input.value = 3600.0
+        assert explorer_open == []
+
+    # -- "Move probe tip to cross" ------------------------------------------
+
+    def test_move_tip_puts_the_tip_at_the_cross(self, posed_gui, explorer_open):
+        posed_gui._on_explorer_message({"type": "move_tip", "point": [2600.0, 2300.0, 3400.0]})
+
+        assert [w.value for w in posed_gui._tip_inputs] == [2600.0, 2300.0, 3400.0]
+        assert explorer_open[-1]["type"] == "pose"
+        assert explorer_open[-1]["markers"]["tip"] == [2600.0, 2300.0, 3400.0]
+        # ... and the insertion point is back on the surface above it.
+        assert posed_gui.entry_ap_input.value == 2600.0
+        surface_dv = posed_gui._entry_atlas_um()[2]
+        assert 900.0 < surface_dv < 1100.0          # the fake brain starts 1 mm down
+        assert posed_gui.tip_depth_input.value == pytest.approx(3400.0 - surface_dv)
+
+    def test_move_tip_keeps_the_angles(self, posed_gui, explorer_open):
+        posed_gui.pitch_input.value = 15.0
+        posed_gui.shank_orientation_input.value = 40.0
+        try:
+            posed_gui._on_explorer_message({"type": "move_tip", "point": [2600.0, 2300.0, 3400.0]})
+            assert (posed_gui.pitch_input.value, posed_gui.shank_orientation_input.value) == (15.0, 40.0)
+            assert explorer_open[-1]["markers"]["tip"] == [2600.0, 2300.0, 3400.0]
+        finally:
+            posed_gui.pitch_input.value = 0.0
+            posed_gui.shank_orientation_input.value = 0.0
+
+    def test_move_tip_writes_the_fields_in_their_own_frame(self, posed_gui, explorer_open):
+        """Relative to bregma, the cross's atlas µm are not what the fields show."""
+        for widget, value in zip(
+                (posed_gui.bregma_ap_input, posed_gui.bregma_ml_input, posed_gui.bregma_dv_input),
+                (3000.0, 2500.0, 1000.0), strict=True):
+            widget.value = value
+        posed_gui.bregma_relative_toggle.value = True
+        try:
+            point = (2600.0, 2300.0, 3400.0)
+            posed_gui._on_explorer_message({"type": "move_tip", "point": list(point)})
+            assert tuple(w.value for w in posed_gui._tip_inputs) == pytest.approx(
+                posed_gui._to_display(point))
+            assert posed_gui._probe_placement().tip_um == pytest.approx(point)
+        finally:
+            posed_gui.bregma_relative_toggle.value = False
+
+    def test_move_tip_from_insertion_mode_switches_to_the_tip(self, posed_gui, explorer_open):
+        posed_gui.coord_mode_input.value = "Insertion"
+        posed_gui._on_explorer_message({"type": "move_tip", "point": [2600.0, 2300.0, 3400.0]})
+        assert posed_gui.coord_mode_input.value == "Tip"
+        assert [w.value for w in posed_gui._tip_inputs] == [2600.0, 2300.0, 3400.0]
+
+    @pytest.mark.parametrize("point", [
+        None, [1.0, 2.0], [1.0, 2.0, 3.0, 4.0], ["a", "b", "c"],
+        [float("nan"), 0.0, 0.0], [float("inf"), 0.0, 0.0], "abc", 5,
+    ])
+    def test_a_malformed_point_moves_nothing(self, posed_gui, explorer_open, point):
+        before = [w.value for w in posed_gui._tip_inputs]
+        posed_gui._on_explorer_message({"type": "move_tip", "point": point})
+        assert [w.value for w in posed_gui._tip_inputs] == before
+        assert explorer_open == []
+
+    # -- the legend -----------------------------------------------------------
+
+    def test_the_scene_quotes_the_tip_and_the_insertion_point(self, posed_gui, monkeypatch):
+        """The same numbers as under the locator figure's legend."""
+        sent = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", sent.append)
+        posed_gui.compute_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "open"})
+        try:
+            markers = sent[0]["markers"]
+            assert markers["tip_label"] == [2500.0, 2500.0, 4000.0]
+            depth = 4000.0 - posed_gui._entry_atlas_um()[2]
+            assert markers["entry_label"] == [2500.0, 2500.0, depth]    # AP, ML, depth
+            request = posed_gui._anatomy_request()
+            assert tuple(markers["tip_label"]) == request.tip_label
+            assert tuple(markers["entry_label"]) == request.entry_label
+        finally:
+            posed_gui._on_explorer_message({"type": "close"})
+
+
+class TestEnlargedLocatorFigure:
+    """The side panel gets a small image; the large one is saved on a click."""
+
+    def test_the_panel_image_is_small_and_announces_its_click(self, posed_gui):
+        posed_gui.compute_anatomy_overlay()
+        html = posed_gui.anatomy_locator.object
+        assert html.count("data:image/") == 1
+        assert "pixelmap:locator-zoom" in html
+        assert len(html) < 200_000
+
+    def test_a_click_sends_the_figure_at_full_size(self, posed_gui, monkeypatch):
+        import io
+
+        from PIL import Image
+
+        sent = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", sent.append)
+        posed_gui.compute_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "figure"})
+
+        assert [m["type"] for m in sent] == ["figure"]
+        assert sent[0]["mime"] in ("image/webp", "image/png")
+        large = Image.open(io.BytesIO(sent[0]["data"]))
+        dpi = gui_module._LOCATOR_ZOOM_DPI
+        assert large.size[0] > 3.0 * dpi and large.size[1] > 2.5 * dpi
+
+    def test_the_figure_is_saved_as_it_was_drawn(self, posed_gui, monkeypatch):
+        """No atlas read and no redraw: the large save is of the session's figure."""
+        posed_gui.compute_anatomy_overlay()
+        figure = posed_gui._locator_fig
+        monkeypatch.setattr(gui_module, "render_locator", lambda *a, **k: pytest.fail("redrawn"))
+        assert posed_gui._locator_figure_image()[0] in ("image/webp", "image/png")
+        assert posed_gui._locator_fig is figure
+
+    def test_nothing_is_sent_once_the_overlay_is_cleared(self, posed_gui, monkeypatch):
+        sent = []
+        monkeypatch.setattr(posed_gui.atlas_explorer, "send", sent.append)
+        posed_gui.compute_anatomy_overlay()
+        posed_gui.clear_anatomy_overlay()
+        posed_gui._on_explorer_message({"type": "figure"})
+        assert sent == []
+
+    def test_png_when_pillow_has_no_webp(self, posed_gui, monkeypatch):
+        posed_gui.compute_anatomy_overlay()
+        figure = posed_gui._locator_fig
+        save = figure.savefig
+
+        def _no_webp(target, *args, **kwargs):
+            if kwargs.get("format") == "webp":
+                raise KeyError("WEBP")
+            return save(target, *args, **kwargs)
+
+        monkeypatch.setattr(figure, "savefig", _no_webp)
+        mime, data = gui_module._figure_image(figure, 100)
+        assert mime == "image/png" and data.startswith(b"\x89PNG")

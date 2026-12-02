@@ -538,3 +538,51 @@ class TestLegendCoordinates:
     def test_the_legend_sits_at_the_left_of_its_quadrant(self, fake_brainglobe):
         fig = render_locator("fake", tip_label_um=(1.0, 2.0, 3.0), **self.COMMON)
         assert fig.axes[3].get_legend()._loc == 6  # "center left"
+
+
+class TestSmoothBorders:
+    """Slices are enlarged before they are drawn, so borders are lines, not stairs."""
+
+    def test_a_uniform_region_is_only_enlarged(self):
+        labels = np.full((3, 5), 7, dtype=np.int32)
+        large = schematic_module._upsample_labels(labels, 4)
+        assert large.shape == (12, 20) and (large == 7).all()
+
+    def test_no_label_is_invented(self):
+        rng = np.random.default_rng(0)
+        labels = rng.choice([0, 3, 40, 1000], size=(9, 11)).astype(np.int32)
+        large = schematic_module._upsample_labels(labels, 3)
+        assert large.shape == (27, 33)
+        assert set(np.unique(large)) <= {0, 3, 40, 1000}
+        assert large.dtype == labels.dtype
+
+    def test_a_straight_border_stays_where_it_was(self):
+        labels = np.zeros((4, 6), dtype=np.int32)
+        labels[:, 3:] = 5
+        large = schematic_module._upsample_labels(labels, 4)
+        assert (large[:, :12] == 0).all() and (large[:, 12:] == 5).all()
+
+    def test_a_diagonal_border_is_a_line_not_a_staircase(self):
+        """Along a 45° border each row of pixels steps by one pixel, not by a voxel."""
+        n, factor = 8, 4
+        rows, cols = np.indices((n, n))
+        labels = np.where(cols > rows, 2, 1).astype(np.int32)
+        large = schematic_module._upsample_labels(labels, factor)
+        first = (large == 2).argmax(axis=1)[factor:-2 * factor]   # away from the edges
+        steps = np.diff(first)
+        assert set(steps.tolist()) <= {0, 1, 2}
+        assert steps.max() < factor                      # repeating voxels would step by 4
+        assert first[-1] - first[0] == pytest.approx(len(first) - 1, abs=2)
+
+    def test_factor_one_is_the_slice_itself(self):
+        labels = np.arange(6, dtype=np.int32).reshape(2, 3)
+        assert schematic_module._upsample_labels(labels, 1) is labels
+
+    @pytest.mark.parametrize(("shape", "factor"), [
+        ((80, 114), 4),        # a 100 µm mouse slice: enlarged as far as allowed
+        ((320, 456), 2),       # 25 µm mouse
+        ((512, 1024), 1),      # a rat slice already holds a panel's worth of voxels
+        ((0, 0), 4),
+    ])
+    def test_small_slices_are_enlarged_the_most(self, shape, factor):
+        assert schematic_module._upsample_factor(shape) == factor

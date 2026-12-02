@@ -1,3 +1,7 @@
 # Ignore information related to secrets
 .env
 .venv
+
+# Local working material (atlas archives, calibration points): never part of
+# an image. The atlases themselves ship inside the pixelmap package.
+atlas_handoff/

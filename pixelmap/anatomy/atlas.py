@@ -48,6 +48,18 @@ hosting outage used to hang the server rather than degrade it.  Hence
 :func:`list_atlases` answers from disk or from a bundled snapshot and refreshes
 in a daemon thread, and :func:`ensure_downloaded` exists so the GUI can move
 the one genuinely expensive call onto a worker thread.
+
+Atlases that ship with PixelMap
+-------------------------------
+A few atlases are not in BrainGlobe's registry: their files are part of the
+PixelMap package (:mod:`pixelmap.anatomy.extra_atlases`), in BrainGlobe's own
+layout, and brainglobe opens them in place, with no network call and nothing
+to download or install.  Three places here know about them, and only three:
+:func:`list_atlases` adds them to the registry's names; :func:`get_atlas`
+points brainglobe at the package folder for them instead of ``~/.brainglobe``,
+because for a name it does not find there brainglobe asks its bucket, which
+has never heard of these; and :func:`_open_annotation_store` never fetches
+their chunks.
 """
 
 from __future__ import annotations
@@ -72,6 +84,7 @@ from brainglobe_atlasapi.list_atlases import (
     get_downloaded_atlases,
 )
 
+from pixelmap.anatomy import extra_atlases
 from pixelmap.anatomy._registry_snapshot import REGISTRY_SNAPSHOT
 from pixelmap.anatomy.volume import CanonicalVolume
 
@@ -108,7 +121,17 @@ def get_atlas(name: str = _DEFAULT_ATLAS):
     :func:`volume_center_um`, :func:`origin_corner`, region lookups) stay cheap
     and never block, even while another thread is mid-download.  The annotation
     is bounded separately, and far more tightly, by :func:`_make_resident`.
+
+    An atlas that ships with PixelMap (:mod:`pixelmap.anatomy.extra_atlases`)
+    is opened from the package folder rather than from ``~/.brainglobe``; it is
+    local by construction, so this stays as cheap as for any downloaded atlas.
     """
+    if extra_atlases.is_extra(name):
+        if not extra_atlases.is_present(name):
+            # Never fall through to brainglobe: it would ask its bucket.
+            raise extra_atlases.ExtraAtlasError(extra_atlases.missing_message(name))
+        return BrainGlobeAtlas(
+            name, brainglobe_dir=extra_atlases.ATLAS_DIR, check_latest=False)
     return BrainGlobeAtlas(name, check_latest=False)
 
 
@@ -244,6 +267,10 @@ def _open_volume(atlas) -> CanonicalVolume:
     resolution = (axes["AP"].res_um, axes["DV"].res_um, axes["ML"].res_um)
     try:
         store = _open_annotation_store(atlas)
+    except extra_atlases.ExtraAtlasError:
+        # An atlas that ships with PixelMap, damaged on disk.  The eager read
+        # below would ask BrainGlobe's bucket for its chunks; it has none.
+        raise
     except Exception:  # noqa: BLE001 - any failure falls back to the eager read
         store = atlas.annotation
     return CanonicalVolume(store, axes, resolution)
@@ -280,6 +307,14 @@ def _open_annotation_store(atlas):
 
     level_dir = _annotation_level_dir(atlas)
     if not (level_dir / "c").exists():
+        own_name = str(atlas.metadata.get("name", ""))
+        if extra_atlases.is_extra(own_name):
+            # Not in BrainGlobe's bucket: the chunks ship with PixelMap like
+            # the rest of the atlas, so their absence is a damaged install.
+            raise extra_atlases.ExtraAtlasError(
+                f"'{own_name}' is missing its annotation data ({level_dir}). "
+                "Reinstall PixelMap."
+            )
         location = atlas.metadata["annotation_set"]["location"][1:]
         remote = remote_url_s3.format(
             f"{location}/{V3_ANNOTATION_NAME}/{level_dir.name}/"
@@ -318,12 +353,26 @@ def ensure_downloaded(name: str = _DEFAULT_ATLAS) -> None:
     a single place so callers can push it onto a worker thread — which the GUI
     does, because on the server the calling thread also serves every other
     session.  A no-op once the atlas is local *and* already resident.
+
+    An atlas that ships with PixelMap is already local: for those this only
+    makes the annotation resident, and BrainGlobe's bucket is never asked.
     """
     _make_resident(name)
 
 
-@functools.lru_cache(maxsize=1)
 def list_atlases() -> list[str]:
+    """Every atlas PixelMap can open, not just the downloaded ones.
+
+    The names of the brainglobe registry (:func:`_registry_atlases`), plus the
+    atlases that ship with PixelMap (:mod:`pixelmap.anatomy.extra_atlases`).
+    The registry part is memoised; the others cost one ``stat`` each.  Never
+    touches the network.
+    """
+    return _with_own_atlases(_registry_atlases())
+
+
+@functools.lru_cache(maxsize=1)
+def _registry_atlases() -> list[str]:
     """Every atlas in the brainglobe registry, not just the downloaded ones.
 
     Answers without touching the network, in three steps: the on-disk registry
@@ -345,6 +394,30 @@ def list_atlases() -> list[str]:
         return cached
     _refresh_registry_in_background()
     return sorted(REGISTRY_SNAPSHOT)
+
+
+# The memo lives one level down; keep the handle callers (and the background
+# refresh) have always used to drop it.
+list_atlases.cache_clear = _registry_atlases.cache_clear
+
+
+#: The atlases that ship with PixelMap go right after the last registry name
+#: starting with this: they are rat atlases, and belong with the Waxholm ones
+#: rather than wherever the alphabet would put them.
+_OWN_ATLASES_FOLLOW = "whs_sd"
+
+
+def _with_own_atlases(names: list[str]) -> list[str]:
+    """``names`` plus the atlases that ship with PixelMap, kept together.
+
+    Returns ``names`` itself when there is nothing to add.
+    """
+    own = [name for name in extra_atlases.available() if name not in names]
+    if not own:
+        return names
+    after = [i for i, name in enumerate(names) if name.startswith(_OWN_ATLASES_FOLLOW)]
+    at = after[-1] + 1 if after else len(names)
+    return [*names[:at], *own, *names[at:]]
 
 
 def _registry_from_disk() -> list[str] | None:
@@ -423,7 +496,12 @@ def is_downloaded(name: str = _DEFAULT_ATLAS) -> bool:
     also check that the OME-Zarr chunks are cached, which is what the callers
     actually care about.  Purely local — no network, safe on the event loop.
     """
-    if name not in get_downloaded_atlases():
+    if extra_atlases.is_extra(name):
+        # Ships with PixelMap, annotation included: not in brainglobe's
+        # directory, and never to be looked for there.
+        if not extra_atlases.is_present(name):
+            return False
+    elif name not in get_downloaded_atlases():
         return False
     try:
         return _annotation_is_cached(get_atlas(name))
@@ -485,19 +563,52 @@ def orientation_code(name: str = _DEFAULT_ATLAS) -> str:
 #   grid: asr, 13200×8000×11400 µm), so the Allen estimate transfers unchanged.
 #   The Kim atlas (Chon et al. 2019) shares Allen's reference image; CCFv2 is the
 #   same average-template grid as CCFv3 (and is where the IBL bregma was derived).
-# * whs_sd_rat: bregma is *defined* by the Waxholm atlas (Papp et al. 2014,
-#   source NIfTI voxel [coronal,sagittal,horizontal] = [653, 266, 440]),
-#   mapped into brainglobe's reoriented frame (AP & DV flipped, ML not) and
-#   validated against the measured anterior-commissure decussation (the WHS
-#   origin) to <100 µm in AP/DV. No squish/tilt — WHS is stereotaxically aligned.
+# * whs_sd (the Waxholm-Space rats): a *fit*, not a defined point. Bregma, a
+#   nose-up tilt and a per-axis scale were fitted by least squares to a
+#   registration of the flat-skull stereotaxic frame onto the Waxholm MRI
+#   (Beau, unpublished), then rounded: tilt 4.9°, squish 1 / 0.96 / 0.94
+#   (AP / ML / DV), bregma (14682, 10439, 2876) µm. Typed coordinates land
+#   0.2 mm (median) from where that registration has them, 0.5 mm at the 95th
+#   percentile.
+#   The Waxholm atlas does publish a bregma (Papp et al. 2014, source NIfTI
+#   voxel [coronal,sagittal,horizontal] = [653, 266, 440]; mapped into
+#   brainglobe's reoriented frame — AP & DV flipped, ML not — it is
+#   (14469, 10374, 2808) µm, the value this entry held until v1.6.5). It is a
+#   point on the skull of the scanned animal, about 0.45 mm from the fitted
+#   one, and the scanned head is not in the flat-skull position: it is pitched
+#   by about 5°, which the tilt corrects. So WHS is *not* stereotaxically
+#   aligned as published; with the published bregma and no tilt or squish the
+#   same measure gives 0.9 mm (median), 1.5 mm at the 95th percentile.
+#   Measured on whs_sd_rat_39um. The entry is in µm, so it holds unchanged for
+#   the 78 µm atlas; for whs_sd_swc_female_rat_* (another brain registered into
+#   the same space) it is the best available estimate, not a measurement.
+# * rat_waxholm_enhanced_warped_Beau2026 (ships with PixelMap, see extra_atlases):
+#   drawn in the flat-skull stereotaxic frame, so bregma is *defined*: it is the
+#   origin of the grid's axes, voxel (i0, i1, i2) = (390, 6, 230.5) — on a voxel
+#   centre in AP and DV, on the mirror plane (between two voxels) in ML — and no
+#   tilt or scaling applies. The same numbers are in the atlas's manifest
+#   (key "bregma"). DV 0 is the skull surface at bregma, above the brain.
+# * rat_waxholm_enhanced_Beau2026 (ships with PixelMap): the same least-squares fit,
+#   to this atlas's stereotaxic coordinate field; same tilt, squish, bregma AP
+#   and DV as whs_sd. The two do NOT share an entry: this atlas is drawn on a
+#   mirror-symmetrised copy of the Waxholm MRI, its mirror plane at ML
+#   9964.5 µm (between the two central voxels), while on the original grid the
+#   same tissue lies 475 µm further along ML (midline at 10439 µm). Using one
+#   entry for both would put every coordinate 0.47 mm to one side.
+#   These two names are matched exactly — one is a prefix of the other — see
+#   reference_params.
 # * NOT included (independent / per-age spaces — user must define bregma): the
 #   developmental atlases (demba_*, kim_dev_*, ccfv2_dev), the LSFM templates
 #   (princeton_mouse, perens_lsfm/multimodal, osten_mouse) and the flat-skull
 #   perens_stereotaxic (stereotaxic, but its bregma voxel isn't recoverable from
 #   brainglobe's metadata).
 #
-# bregma_um is (AP, ML, DV) µm in the canonical asr frame; atlas DV =
-# real DV / dv_squish; tilt_deg is nose-up rotation about the ML axis.
+# bregma_um is (AP, ML, DV) µm in the canonical asr frame; the squishes scale
+# the atlas about bregma along each axis (atlas DV = real DV / dv_squish);
+# tilt_deg is nose-up rotation about the ML axis — all as AtlasWarp takes them.
+# "defined": True marks a bregma the atlas itself fixes; without it the entry
+# is an estimate and the GUI says so. scripts/check_atlas_reference.py repeats
+# the measurement of the three rat entries from a file of calibration points.
 _ALLEN_BREGMA_UM = (5200.0, 5705.0, 440.0)
 _ALLEN_CALIB = {"ap_squish": 1.0, "ml_squish": 1.0, "dv_squish": 0.885, "tilt_deg": 13.0}
 
@@ -523,30 +634,65 @@ _ATLAS_REFERENCE = {
     "ccfv2_fiber": _ccf_ref(
         "the Allen CCF estimate — CCFv2 uses the same grid as CCFv3, modified "
         "empirically by Julie Fabre. No true bregma, so this is approximate"),
-    # Both Waxholm-Space rats (whs_sd_rat and the SWC female rat registered into
-    # WHS) share this frame, so "whs_sd" covers both.
+    # The Waxholm-Space rats share this frame, so "whs_sd" covers them all:
+    # whs_sd_rat at 39 and 78 µm (the entry is in µm) and the SWC female rat
+    # registered into WHS (for which it is the best available estimate).
+    # Measured on whs_sd_rat_39um; an estimate, hence no "defined".
     "whs_sd": {
-        "bregma_um": (14469.0, 10374.0, 2808.0),
+        "bregma_um": (14682.0, 10439.0, 2876.0),
+        "ap_squish": 1.0, "ml_squish": 0.96, "dv_squish": 0.94, "tilt_deg": 4.9,
+        "source": ("A least-squares fit of bregma, a tilt and a per-axis scale "
+                   "to a registration of the flat-skull stereotaxic frame onto "
+                   "the Waxholm MRI (Beau, unpublished). An estimate: median "
+                   "error 0.2 mm, 95 % within 0.5 mm. The Waxholm atlas's own "
+                   "bregma (Papp et al. 2014), a point on the skull of the "
+                   "scanned animal, lies about 0.45 mm from this one, and the "
+                   "scanned head is not in the flat-skull position (pitched by "
+                   "about 5 degrees), which the tilt corrects."),
+    },
+    # The rat atlases that ship with PixelMap (pixelmap.anatomy.extra_atlases). Full names,
+    # matched exactly: the first is a prefix of the second.
+    "rat_waxholm_enhanced_Beau2026": {
+        "bregma_um": (14682.0, 9964.5, 2876.0),
+        "ap_squish": 1.0, "ml_squish": 0.96, "dv_squish": 0.94, "tilt_deg": 4.9,
+        "source": ("A least-squares fit of bregma, a nose-up tilt and a per-axis "
+                   "scale to this atlas's stereotaxic coordinate field. An "
+                   "estimate: the MRI brain is not a linear copy of the "
+                   "stereotaxic one (median error 0.2 mm, 95 % within 0.5 mm). "
+                   "For exact stereotaxic coordinates use "
+                   "rat_waxholm_enhanced_warped_Beau2026."),
+    },
+    "rat_waxholm_enhanced_warped_Beau2026": {
+        "bregma_um": (15210.0, 8989.5, 234.0),
         "ap_squish": 1.0, "ml_squish": 1.0, "dv_squish": 1.0, "tilt_deg": 0.0,
-        "defined": True,  # a real, atlas-defined bregma (not an estimate)
-        "source": ("the Waxholm atlas (Papp et al. 2014), which defines bregma "
-                   "explicitly. Recovered by mapping its published bregma voxel "
-                   "into this atlas's frame, then validated against the measured "
-                   "anterior-commissure decussation (AP/DV within ~0.1 mm)"),
+        "defined": True,  # the origin of the grid's own axes (not an estimate)
+        "source": ("This atlas is drawn in the flat-skull stereotaxic frame: "
+                   "bregma is the origin of its axes (a fixed voxel), so no tilt "
+                   "or scaling applies."),
     },
 }
 
 
 def reference_params(name: str = _DEFAULT_ATLAS) -> dict | None:
-    """Bregma + DV-squish + tilt estimates for an atlas, or ``None`` if unknown.
+    """Bregma + per-axis squish + tilt for an atlas, or ``None`` if unknown.
 
-    Matched by atlas-name prefix, so every ``allen_mouse_*`` resolution shares
-    one entry. Returned values are editable defaults, not ground truth.
+    An entry whose key is the atlas's full name wins; otherwise the entry with
+    the longest key the name starts with, so every ``allen_mouse_*`` resolution
+    shares one entry. The order matters because one key can be the beginning
+    of another (``rat_waxholm_enhanced_Beau2026`` and
+    ``rat_waxholm_enhanced_warped_Beau2026`` are different atlases with
+    different entries): first-match-in-table-order would let the shorter key
+    claim the longer name. Returned values are editable defaults, not ground
+    truth, and they are what the GUI fills its bregma, squish and tilt fields
+    with when the atlas is selected.
     """
     name = str(name)
-    for prefix, params in _ATLAS_REFERENCE.items():
+    exact = _ATLAS_REFERENCE.get(name)
+    if exact is not None:
+        return dict(exact)
+    for prefix in sorted(_ATLAS_REFERENCE, key=len, reverse=True):
         if name.startswith(prefix):
-            return dict(params)
+            return dict(_ATLAS_REFERENCE[prefix])
     return None
 
 

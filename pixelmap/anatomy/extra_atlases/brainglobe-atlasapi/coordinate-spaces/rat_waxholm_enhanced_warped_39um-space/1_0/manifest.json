@@ -1,0 +1,10 @@
+{
+    "name": "rat_waxholm_enhanced_warped_39um-space",
+    "version": "1.0",
+    "location": "/coordinate-spaces/rat_waxholm_enhanced_warped_39um-space/1_0",
+    "template": {
+        "name": "rat_waxholm_enhanced_warped_39um-template",
+        "version": "1.0",
+        "location": "/templates/rat_waxholm_enhanced_warped_39um-template/1_0"
+    }
+}

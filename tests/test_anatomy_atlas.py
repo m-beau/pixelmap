@@ -379,7 +379,11 @@ class TestListAtlasesNeverBlocks:
     """
 
     @pytest.fixture(autouse=True)
-    def _clear(self):
+    def _clear(self, monkeypatch):
+        # These are about the brainglobe registry. The atlases that ship with
+        # PixelMap are added to it (tests/test_anatomy_extra_atlases.py), so
+        # keep them out of the comparison.
+        monkeypatch.setattr(atlas_module.extra_atlases, "available", list)
         atlas_module.list_atlases.cache_clear()
         yield
         atlas_module.list_atlases.cache_clear()
