@@ -411,12 +411,28 @@ The enlarged figure is still a picture of the three slices through the tip. To l
 
 ### The advanced atlas explorer
 
-**Advanced atlas explorer 🔎**, under the locator figure, opens a view of the atlas that fills the window, with the same three sections and the probe in place. It starts with its cross on the probe tip. The probe can be moved, and the atlas transformation changed, without leaving it (see [Moving the probe from the explorer](#moving-the-probe-from-the-explorer)); the atlas itself and the electrode selection are those of the main window, as they were when the explorer was opened.
+**Advanced atlas explorer 🔎**, under the locator figure, opens a view of the atlas that fills the window, with the same three sections and the probe in place.
+
+```{figure} _static/atlas_explorer_button.png
+:alt: The Advanced atlas explorer button, under the locator figure and its legend in the anatomical overlay panel
+:width: 345px
+
+The button sits under the locator figure, once an overlay has been computed.
+```
+
+It starts with its cross on the probe tip. The probe can be moved, and the atlas transformation changed, without leaving it (see [Moving the probe from the explorer](#moving-the-probe-from-the-explorer)); the atlas itself and the electrode selection are those of the main window, as they were when the explorer was opened.
+
+```{figure} _static/atlas_explorer_overview.png
+:alt: The advanced atlas explorer as it opens, showing sagittal, coronal and horizontal sections of the Allen mouse atlas with a four-shank probe, the probe-placement controls on the left and the legend in the middle
+:width: 100%
+
+The explorer as it opens, here on `allen_mouse_25um` with a four-shank 2.0 probe. The three views are the sections through the cross, which starts on the probe tip (red circle); the blue diamond is the insertion point and the black circle bregma. On the left, the copy of the probe-placement controls. The white panel between the views names the region at the cross and under the pointer, gives the size of the view, and holds the legend, with the coordinates of the tip and of the insertion point.
+```
 
 | To | Do |
 |----|----|
 | Move through the atlas | Drag the **cross** on any of the three views (or click where it should go). The other two views follow: each view is the section through the cross, as in FIJI's orthogonal views. |
-| Name a region | Hover over it. Its acronym and full name appear next to the pointer, and its coordinates in the side panel, counted the same way as in the coordinate fields (from bregma when *Coordinates relative to bregma* is on). |
+| Name a region | Hover over it. Its acronym and full name appear next to the pointer, and its coordinates in the panel between the views, counted the same way as in the coordinate fields (from bregma when *Coordinates relative to bregma* is on). |
 | Zoom | Scroll over a view. The zoom is centred on the pointer and shared by the three views, which keep the same scale. `+` and `−` zoom on the centre of the view. |
 | Pan | Hold `Shift` and drag, or drag with the right mouse button. |
 | Go back to the probe | **Go to probe tip** (`T`) puts the cross on the tip. **Whole brain** (`F`) shows the whole brain again. |
@@ -427,9 +443,25 @@ The enlarged figure is still a picture of the three slices through the tip. To l
 
 **The probe is drawn to scale.** Seen from afar a shank would be thinner than a pixel, so each is drawn as a line (red, as in the locator figure) to stay visible. Once the view is about a centimetre across or less, the shanks are drawn at their real size: 70 µm wide and 24 µm thick, with the tapered tip, and, a little closer, each electrode as a 12 µm square, the selected ones in red. A view that looks at the shanks edge-on shows their thickness, not their width. As in the locator figure, the part of a shank that is out of the plane of a section is projected onto it. The tip, the insertion point and bregma are marked as in the locator figure, and a scale bar in each view gives the size.
 
+```{figure} _static/atlas_explorer_closeup.png
+:alt: The explorer zoomed in on the probe tip, with the four shanks drawn at their real size in the coronal view and a label naming the region under the pointer
+:width: 100%
+
+Zoomed in on the tips (each view is now 1 to 1.6 mm across). The coronal view faces the shanks, 70 µm wide and 250 µm apart; the sagittal view sees them edge-on, 24 µm thick, leaning with the 12° pitch. The dark label names the region under the pointer, also given with its coordinates in the panel beside it.
+```
+
+Scroll in further and the electrodes appear:
+
+```{figure} _static/atlas_explorer_electrodes.png
+:alt: Two shanks seen closer in the coronal view, each electrode drawn as a small square, the selected ones in red
+:width: 420px
+
+Closer still, each electrode is a 12 µm square, red when it is part of the selection. The steps in the region borders are the atlas's own 25 µm voxels.
+```
+
 With an [atlas transformation](#atlas-transformation), the explorer shows the squished and tilted brain, like the locator figure.
 
-The **legend** in the explorer's side panel quotes the probe tip (AP, ML, DV) and the insertion point (AP, ML, depth along the shank) in µm, as the coordinate fields read them, like the legend of the locator figure.
+The **legend**, in the panel between the views, quotes the probe tip (AP, ML, DV) and the insertion point (AP, ML, depth along the shank) in µm, as the coordinate fields read them, like the legend of the locator figure.
 
 #### Moving the probe from the explorer
 

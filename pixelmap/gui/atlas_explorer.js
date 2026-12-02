@@ -668,8 +668,12 @@ function openExplorer(model, controls, onClosed) {
   // in the locator figure's legend.
   function renderLegend() {
     const marks = scene.markers;
-    const frameName = scene.display.relative_to ? `µm from ${scene.display.relative_to}` : "atlas µm";
-    info.crossHeading.textContent = `Cross (${frameName})`;
+    // In capitals here rather than by the stylesheet, whose capital for "µ" is
+    // the Greek "Μ": the heading would read "MM FROM BREGMA", as millimetres.
+    const origin = scene.display.relative_to;
+    const frameName = origin ? `µm FROM ${origin.toUpperCase()}` : "ATLAS µm";
+    info.crossHeading.style.textTransform = "none";
+    info.crossHeading.textContent = `CROSS (${frameName})`;
     info.legend.innerHTML = "";
     const key = (svg, text, header, coords) => {
       const icon = make("span", null, info.legend);
