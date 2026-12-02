@@ -1,0 +1,66 @@
+{
+  "attributes": {
+    "ome": {
+      "version": "0.5",
+      "multiscales": [
+        {
+          "datasets": [
+            {
+              "path": "s0",
+              "coordinateTransformations": [
+                {
+                  "type": "scale",
+                  "scale": [
+                    0.039,
+                    0.039,
+                    0.039
+                  ]
+                },
+                {
+                  "type": "translation",
+                  "translation": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                }
+              ]
+            }
+          ],
+          "name": "/",
+          "axes": [
+            {
+              "name": "z",
+              "type": "space",
+              "unit": "millimeter",
+              "orientation": {
+                "type": "anatomical",
+                "value": "anterior-to-posterior"
+              }
+            },
+            {
+              "name": "y",
+              "type": "space",
+              "unit": "millimeter",
+              "orientation": {
+                "type": "anatomical",
+                "value": "superior-to-inferior"
+              }
+            },
+            {
+              "name": "x",
+              "type": "space",
+              "unit": "millimeter",
+              "orientation": {
+                "type": "anatomical",
+                "value": "right-to-left"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

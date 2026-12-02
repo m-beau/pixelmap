@@ -201,6 +201,7 @@ def render_locator(
     shank_positions: dict[int, float],
     y_range: tuple[float, float],
     bregma_um: tuple[float, float, float] | None = None,
+    bregma_label: str = "bregma (est.)",
     entry_um: tuple[float, float, float] | None = None,
     title_coords: tuple[float, float, float] | None = None,
     tip_label_um: tuple[float, float, float] | None = None,
@@ -215,7 +216,9 @@ def render_locator(
     drawn here are the ones whose regions the bands report. Slices are taken
     at the tip's AP (coronal), ML (sagittal) and DV (horizontal).
 
-    ``bregma_um`` draws a black bregma dot. ``entry_um`` draws the insertion
+    ``bregma_um`` draws a black bregma dot, named ``bregma_label`` in the
+    legend: an estimate unless the caller knows better (an atlas drawn in the
+    stereotaxic frame *defines* its bregma). ``entry_um`` draws the insertion
     point (where the shank enters the brain) as a blue diamond, joined to the
     tip by a dashed line along shank 0 — the inactive shank above the
     electrodes and the tip below them are not drawn otherwise.
@@ -365,7 +368,7 @@ def render_locator(
             **_hollow(_ENTRY)))
     if bregma_um is not None:
         handles.append(Line2D([0], [0], marker="o", color="none", markersize=6,
-                              label="bregma (est.)", **_hollow("black")))
+                              label=bregma_label, **_hollow("black")))
     # Against the quadrant's left edge: the coordinate lines need the width.
     ax_leg.legend(handles=handles, loc="center left", bbox_to_anchor=(-0.2, 0.5),
                   frameon=False, fontsize=7, labelspacing=0.9, handletextpad=0.4,

@@ -62,6 +62,9 @@ pixelmap = [
     "gui/*/*.png",
     "gui/*/*.svg",
     "gui/*/*.ico",
+    # The atlases that ship with PixelMap (pixelmap/anatomy/extra_atlases):
+    # whole BrainGlobe-v3 trees, whose OME-Zarr chunks have no file extension.
+    "anatomy/extra_atlases/brainglobe-atlasapi/**/*",
 ]
 
 [project.optional-dependencies]

@@ -1942,6 +1942,145 @@ class TestBregmaRelativeByDefault:
             posed_gui.atlas_name_input.value = FAKE_ATLAS
 
 
+class TestRatAtlasDefaults:
+    """Selecting a rat atlas with a reference entry sets up its whole transformation.
+
+    The entry *is* the default: bregma, the three squishes and the tilt are
+    filled from it and "relative to bregma" is ticked, so nothing else has to
+    be set before typing stereotaxic coordinates.
+    """
+
+    ENHANCED = "rat_waxholm_enhanced_Beau2026"
+    WARPED = "rat_waxholm_enhanced_warped_Beau2026"
+    WAXHOLM = "whs_sd_rat_39um"
+
+    @pytest.fixture
+    def select(self, posed_gui):
+        """Pick an atlas the way the dropdown does; back to the fake one after."""
+        options = list(posed_gui.atlas_name_input.options)
+
+        def _select(name):
+            if name not in posed_gui.atlas_name_input.options:
+                posed_gui.atlas_name_input.options = [*options, name]
+            posed_gui.atlas_name_input.value = name
+            return posed_gui
+
+        yield _select
+        posed_gui.atlas_name_input.value = FAKE_ATLAS
+        posed_gui.atlas_name_input.options = options
+
+    @staticmethod
+    def _fields(gui):
+        return {
+            "bregma_um": (gui.bregma_ap_input.value, gui.bregma_ml_input.value,
+                          gui.bregma_dv_input.value),
+            "ap_squish": gui.ap_squish_input.value,
+            "ml_squish": gui.ml_squish_input.value,
+            "dv_squish": gui.dv_squish_input.value,
+            "tilt_deg": gui.tilt_input.value,
+        }
+
+    @pytest.mark.parametrize("name", [ENHANCED, WARPED, WAXHOLM])
+    def test_the_fields_are_filled_from_the_entry(self, select, name):
+        gui = select(name)
+        entry = atlas_module.reference_params(name)
+        assert self._fields(gui) == {key: entry[key] for key in self._fields(gui)}
+        assert gui.bregma_relative_toggle.value is True
+        assert gui.bregma_relative_toggle.name == "Coordinates relative to bregma"
+        assert [w.value for w in gui._tip_inputs] == [0.0, 0.0, 4000.0]
+
+    def test_the_half_voxel_of_the_mirror_plane_survives_the_fields(self, select):
+        """Bregma's ML is between two voxels on both of PixelMap's atlases."""
+        assert select(self.ENHANCED).bregma_ml_input.value == 9964.5
+        assert select(self.WARPED).bregma_ml_input.value == 8989.5
+
+    def test_the_warped_atlas_is_read_without_any_transformation(self, select):
+        gui = select(self.WARPED)
+        assert gui._atlas_warp() is None  # the identity: no squish, no tilt
+        assert gui._probe_placement().warp is None
+        assert gui._origin_spec(self.WARPED)["status"] == "defined"
+        hint = gui.bregma_hint.value
+        assert hint.startswith("✓ <b>Bregma (defined, not an estimate)</b>")
+        assert "drawn in the flat-skull stereotaxic frame" in hint
+        # A typed coordinate is the atlas coordinate, up to the bregma offset.
+        # 1 mm anterior, 0.5 mm to the right, 3 mm deep from (15210, 8989.5, 234).
+        gui.tip_ap_input.value, gui.tip_ml_input.value, gui.tip_dv_input.value = (
+            1000.0, -500.0, 3000.0)
+        assert gui._probe_placement().to_atlas(np.array([[0.0, 0.0]]))[0].tolist() == [
+            14210.0, 8489.5, 3234.0]
+
+    @pytest.mark.parametrize("name", [ENHANCED, WAXHOLM])
+    def test_the_waxholm_based_atlases_show_as_an_estimate(self, select, name):
+        gui = select(name)
+        assert gui._origin_spec(name)["status"] == "estimate"
+        warp = gui._atlas_warp()
+        assert (warp.ap_squish, warp.ml_squish, warp.dv_squish, warp.tilt_deg) == (
+            1.0, 0.96, 0.94, 4.9)
+        assert warp.bregma_um == atlas_module.reference_params(name)["bregma_um"]
+        hint = gui.bregma_hint.value
+        assert hint.startswith("⚠ <b>Bregma, tilt and squish: an estimate</b>")
+        assert atlas_module.reference_params(name)["source"] in hint  # the source text
+        assert "from A least-squares" not in hint  # whole sentences, not "from …"
+
+    def test_the_locator_legend_only_calls_a_fitted_bregma_an_estimate(self, select):
+        def _bregma_entry(gui):
+            gui.compute_anatomy_overlay()
+            return gui._locator_fig.axes[3].get_legend().get_texts()[-1].get_text()
+
+        assert _bregma_entry(select(self.WARPED)) == "bregma"
+        assert _bregma_entry(select(self.ENHANCED)) == "bregma (est.)"
+        assert _bregma_entry(select(self.WAXHOLM)) == "bregma (est.)"
+        assert _bregma_entry(select("allen_mouse_25um")) == "bregma (est.)"
+
+    def test_the_mouse_hint_is_worded_as_before(self, select):
+        gui = select("allen_mouse_25um")
+        assert gui.bregma_hint.value.startswith("⚠ <b>Bregma estimate (rough)</b> — from the ")
+
+
+class TestAShippedAtlasThatCannotBeOpenedIsReportedPlainly:
+    """An atlas that ships with PixelMap, its files missing: a notification."""
+
+    def test_the_user_is_told_what_is_missing(self, served, monkeypatch):
+        from pixelmap.anatomy.extra_atlases import ExtraAtlasError
+
+        gui, session = served
+        message = ("'some_shipped_atlas' ships with PixelMap, but its files are "
+                   "missing from this installation. Reinstall PixelMap.")
+        shown = []
+        monkeypatch.setattr(atlas_module, "is_downloaded", lambda name: False)
+
+        def _no_files(name):
+            raise ExtraAtlasError(message)
+
+        monkeypatch.setattr(atlas_module, "ensure_downloaded", _no_files)
+        monkeypatch.setattr(
+            gui_module, "_notify", lambda level, text, **kwargs: shown.append((level, text)))
+
+        asyncio.run(session.with_document_locked(gui._on_compute_anatomy_click, None))
+
+        assert shown == [("error", message)]  # its own words, not "check your connection"
+        assert gui.compute_anatomy_button.disabled is False
+        assert gui.compute_anatomy_button.name == "Download & compute atlas 🧠 ⏳"
+        assert gui._anatomy_overlay_active is False
+
+    def test_a_network_failure_still_says_to_check_the_connection(self, served, monkeypatch):
+        gui, session = served
+        shown = []
+        monkeypatch.setattr(atlas_module, "is_downloaded", lambda name: False)
+
+        def _boom(name):
+            raise ConnectionError("atlas host unreachable")
+
+        monkeypatch.setattr(atlas_module, "ensure_downloaded", _boom)
+        monkeypatch.setattr(
+            gui_module, "_notify", lambda level, text, **kwargs: shown.append((level, text)))
+
+        asyncio.run(session.with_document_locked(gui._on_compute_anatomy_click, None))
+
+        assert shown == [
+            ("error", f"Could not download '{FAKE_ATLAS}'. Check your connection and retry.")]
+
+
 class TestLocatorLegendQuotesTheFields:
     """The legend writes the tip and insertion point exactly as the fields show them."""
 

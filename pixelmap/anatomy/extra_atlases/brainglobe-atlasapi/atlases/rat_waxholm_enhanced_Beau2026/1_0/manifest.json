@@ -1,0 +1,61 @@
+{
+    "name": "rat_waxholm_enhanced_Beau2026",
+    "location": "/atlases/rat_waxholm_enhanced_Beau2026/1_0",
+    "citation": "Beau M (2026), unpublished. Template and frame: Waxholm Space atlas of the Sprague Dawley rat brain (Papp EA et al. 2014, NeuroImage 97:374; Kleven H et al. 2023, Nat Methods 20:1822, https://doi.org/10.1038/s41592-023-02034-3), CC BY-SA 4.0.",
+    "atlas_link": "https://github.com/m-beau/pixelmap",
+    "species": "Rat (Rattus norvegicus)",
+    "symmetric": true,
+    "resolution": [
+        39.0,
+        39.0,
+        39.0
+    ],
+    "orientation": "asr",
+    "version": "1.0",
+    "shape": [
+        1024,
+        512,
+        512
+    ],
+    "additional_references": [],
+    "atlas_packager": "Maxime Beaujean-Roch, Princeton Neuroscience Institute",
+    "coordinate_space": {
+        "name": "whs_sym_39um-space",
+        "version": "1.0",
+        "location": "/coordinate-spaces/whs_sym_39um-space/1_0",
+        "template": {
+            "name": "whs_sym_39um-template",
+            "version": "1.0",
+            "location": "/templates/whs_sym_39um-template/1_0"
+        }
+    },
+    "terminology": {
+        "name": "rat_waxholm_enhanced_Beau2026-terminology",
+        "version": "1.0",
+        "location": "/terminologies/rat_waxholm_enhanced_Beau2026-terminology/1_0"
+    },
+    "annotation_set": {
+        "name": "rat_waxholm_enhanced_Beau2026-annotation",
+        "version": "1.0",
+        "location": "/annotation-sets/rat_waxholm_enhanced_Beau2026-annotation/1_0",
+        "template": {
+            "name": "whs_sym_39um-template",
+            "version": "1.0",
+            "location": "/templates/whs_sym_39um-template/1_0"
+        },
+        "terminology": {
+            "name": "rat_waxholm_enhanced_Beau2026-terminology",
+            "version": "1.0",
+            "location": "/terminologies/rat_waxholm_enhanced_Beau2026-terminology/1_0"
+        }
+    },
+    "template": {
+        "name": "whs_sym_39um-template",
+        "version": "1.0",
+        "location": "/templates/whs_sym_39um-template/1_0"
+    },
+    "description": "Enhanced parcellation of the rat brain on a mirror-symmetric version of the Waxholm Space MRI template (39 um): the regions of the Waxholm atlas with finer subdivisions inside them, cerebellar lobules, cerebellar, hippocampal and olfactory layers. Layer x region nodes (ids >= 4000, for example 5Cb-Mol, CA1-Py) are children of their region. Unpublished; a description will follow in a later publication.",
+    "template_note": "Unbiased mirror-symmetric template built from Waxholm SD v1.2 MRI (half-way SyN to its mirror image); mirror plane between the two central i2 voxels.",
+    "layer_nodes": "ids >= 4000 are layer x region nodes (for example 5Cb-Mol, 5Cb-Gr, CA1-Py); each is a child of its region, so a region's mask or mesh holds all its layers",
+    "contents": "annotation, hemispheres and structure list only: no meshes; the template's voxels are not included"
+}

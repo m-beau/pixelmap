@@ -46,6 +46,7 @@ from bokeh.util.logconfig import basicConfig
 from pixelmap import __version__, backend, error_reporting
 from pixelmap.analytics import AnalyticsSessionTracker
 from pixelmap.anatomy import atlas as anatomy_atlas
+from pixelmap.anatomy.extra_atlases import ExtraAtlasError
 from pixelmap.anatomy.regions import surface_point_um
 from pixelmap.anatomy.schematic import render_locator
 from pixelmap.anatomy.search import (
@@ -159,6 +160,7 @@ class _AnatomyRequest:
     placement: ProbePlacement
     entry: tuple | None  # None: the trajectory never meets the brain
     bregma_um: tuple | None       # where to draw the landmark dot, if any
+    bregma_label: str             # what the locator legend calls that dot
     title_coords: tuple | None    # tip as typed, when that differs from atlas µm
     tip_label: tuple              # tip (AP, ML, DV) as typed, for the legend
     entry_label: tuple | None     # entry (AP, ML, depth along shank) as shown
@@ -1383,10 +1385,16 @@ class ChannelmapGUI(param.Parameterized):
                         # every later edit.  Clicking Compute retries.
                         self.clear_anatomy_overlay()
                         self._refresh_compute_button()
-                        _notify(
-                            "error",
-                            f"Could not download '{name}'. Check your connection and retry.",
-                        )
+                        if isinstance(exc, ExtraAtlasError):
+                            # An atlas that ships with PixelMap: there is
+                            # no connection to check. The error says what
+                            # is wrong with the installation.
+                            _notify("error", str(exc), duration=15_000)
+                        else:
+                            _notify(
+                                "error",
+                                f"Could not download '{name}'. Check your connection and retry.",
+                            )
                         return
                 if self._origin_spec(name)["status"] == "ac_pending":
                     # Before the snapshot, so this lap draws with the origin.
@@ -1439,10 +1447,14 @@ class ChannelmapGUI(param.Parameterized):
         # the current, possibly-edited, values). The squish/tilt warp applies
         # in either coordinate mode.
         bregma_mode = bool(self.bregma_relative_toggle.value)
-        status = self._origin_spec(atlas_name)["status"]
+        spec = self._origin_spec(atlas_name)
+        status = spec["status"]
         bregma_um = None
         if bregma_mode or status in ("defined", "estimate"):
             bregma_um = self._bregma_origin_um()
+        # An atlas drawn in the stereotaxic frame defines its bregma; every
+        # other dot is somebody's estimate, and the legend says so.
+        defined_bregma = status == "defined" and spec["landmark"] == "bregma"
         return _AnatomyRequest(
             atlas_name=atlas_name,
             probe_xs=self._shank_probe_xs(),
@@ -1451,6 +1463,7 @@ class ChannelmapGUI(param.Parameterized):
             placement=self._probe_placement(),  # as the insertion point used
             entry=self._entry_atlas_um(),  # settled by the drain just before
             bregma_um=bregma_um,
+            bregma_label="bregma" if defined_bregma else "bregma (est.)",
             # The locator titles quote the tip; in bregma mode they must quote
             # it the way the fields do, not in atlas µm.
             title_coords=(tuple(_fval(w) for w in self._tip_inputs)
@@ -1506,6 +1519,7 @@ class ChannelmapGUI(param.Parameterized):
                 shank_positions=req.probe_xs,
                 y_range=(0.0, req.y_max),
                 bregma_um=req.bregma_um,
+                bregma_label=req.bregma_label,
                 entry_um=req.entry,
                 title_coords=req.title_coords,
                 tip_label_um=req.tip_label,
@@ -1804,14 +1818,23 @@ class ChannelmapGUI(param.Parameterized):
         """Hover help beside the bregma toggle: explain the estimate, or prompt for one."""
         spec = self._origin_spec(self.atlas_name_input.value)
         status, lm, src = spec["status"], spec["landmark"], spec.get("source", "")
-        if status == "defined" and lm == "bregma":  # WHS rat
+        # A source is either a phrase completing "from …" (the mouse entries)
+        # or whole sentences that stand on their own (the rat entries, which
+        # quote their measured error); the latter end with a full stop.
+        sentences = src.rstrip().endswith(".")
+        if status == "defined" and lm == "bregma":  # the stereotaxic-frame rat
             icon = "✓"
-            body = (f"<b>Bregma (defined, not an estimate)</b> — from {src}. "
+            origin = f"{src.rstrip()} " if sentences else f"from {src}. "
+            body = (f"<b>Bregma (defined, not an estimate)</b> — {origin}"
                     "Edit only if needed.")
         elif status == "defined":  # AC is the species' established origin (human)
             icon = "✓"
             body = (f"<b>Origin = {lm} (defined)</b> — {src}; the established "
                     "reference for this species. Edit only if needed.")
+        elif status == "estimate" and sentences:  # Waxholm-based rats: a fit
+            icon = "⚠"
+            body = (f"<b>Bregma, tilt and squish: an estimate</b> — {src.rstrip()} "
+                    "Edit if you have better values.")
         elif status == "estimate":  # Allen-family mouse
             icon = "⚠"
             body = (f"<b>Bregma estimate (rough)</b> — from {src}. Edit if you "

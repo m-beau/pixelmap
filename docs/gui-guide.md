@@ -277,7 +277,7 @@ A **locator figure** above the legend shows three orthogonal brain-atlas slices 
 
 | Field | Units | Description |
 |---|---|---|
-| **Atlas** | — | [BrainGlobe](https://brainglobe.info) atlas identifier. Defaults to `allen_mouse_25um`. Any atlas in the BrainGlobe registry can be selected; undownloaded atlases are downloaded on first compute. |
+| **Atlas** | — | [BrainGlobe](https://brainglobe.info) atlas identifier. Defaults to `allen_mouse_25um`. Any atlas in the BrainGlobe registry can be selected; undownloaded atlases are downloaded on first compute. Two rat atlases that ship with PixelMap are listed with them (see [Rat atlases provided by PixelMap](#rat-atlases-provided-by-pixelmap)). |
 | **Tip AP / ML / DV** | µm (atlas) | Position of the probe's lowest electrode (shank 0 tip) in the atlas's canonical (AP, ML, DV) frame. AP increases anteriorly; ML increases to the right of midline; DV increases ventrally. In bregma mode these fields become stereotaxic offsets from the landmark (see below). |
 | **Pitch** | degrees | AP tilt of the probe shaft. `0` = perfectly vertical. Positive values tip the top of the probe forward (toward +AP). Corresponds to the rotation of the stereotaxic arm around the ML axis. |
 | **Yaw** | degrees | ML tilt of the probe shaft. `0` = perfectly vertical. Positive values tip the top of the probe to the right (toward +ML). Corresponds to rotation around the AP axis. |
@@ -341,7 +341,7 @@ The search needs the atlas's region list, so it is disabled until the atlas has 
 
 ### Bregma-relative coordinate mode
 
-**Coordinates relative to bregma** switches from absolute atlas coordinates to stereotaxic coordinates measured from a skull landmark. It is ticked by default for every atlas that comes with a located landmark (the Allen mouse atlases, the Waxholm rat, and atlases whose origin is a defined anterior commissure); untick it to type absolute atlas coordinates. The titles of the locator panels quote the tip in whichever of the two you are typing. When active, both the Tip and Entry AP/ML/DV fields accept offsets from bregma (or the anterior commissure, for non-rodent atlases) in µm, following the standard neuroscience convention: AP positive = anterior, ML positive = right of midline, DV positive = ventral (deeper).
+**Coordinates relative to bregma** switches from absolute atlas coordinates to stereotaxic coordinates measured from a skull landmark. It is ticked by default for every atlas that comes with a located landmark (the Allen mouse atlases, the Waxholm rat, PixelMap's own rat atlases, and atlases whose origin is a defined anterior commissure); untick it to type absolute atlas coordinates. The titles of the locator panels quote the tip in whichever of the two you are typing. When active, both the Tip and Entry AP/ML/DV fields accept offsets from bregma (or the anterior commissure, for non-rodent atlases) in µm, following the standard neuroscience convention: AP positive = anterior, ML positive = right of midline, DV positive = ventral (deeper).
 
 The landmark position is set by:
 
@@ -360,19 +360,36 @@ Some volumes, like the Allen mouse atlas, are not in stereotaxic coordinates: th
 
 The transformation reshapes the brain the probe sits in, and everything that shows the probe against the anatomy follows it together: the brain drawn in the locator figure, the brain surface used for the insertion point and the probe insertion depth, and the regions drawn along the shanks. The region at any depth on a shank is always the region under that point of the shank in the locator figure.
 
-#### Pre-filled bregma estimates
+#### Pre-filled bregma estimates and atlas transformations
 
 Bregma estimates are pre-loaded from published references for the following atlas families:
 
 - **Allen mouse atlases** (`allen_mouse_*`, `kim_mouse`, `ccfv2_mouse`, `ccfv2_fiber`, `allen_mouse_bluebrain_barrels`): bregma voxel from the cortex-lab / IBL estimate (the same value encoded in the Neuropixels Trajectory Explorer), DV squish 0.885 from the Toronto MRI scaling, AP tilt 13°. The Allen CCF has no anatomically defined bregma — this is an empirical estimate and is inherently approximate.
 
-- **Waxholm rat** (`whs_sd_rat`): bregma is explicitly defined by the Waxholm Space atlas (Papp et al. 2014). The pre-filled value was recovered from the atlas's published bregma voxel coordinates, mapped into BrainGlobe's reoriented frame, and validated against the anterior-commissure decussation (AP/DV agreement within ~0.1 mm). No DV squish or AP tilt is applied — the WHS atlas is already stereotaxically aligned.
+- **Waxholm rat** (`whs_sd_*`): the Paxinos atlas was registered onto the Waxholm MRI, which gives every point of the Waxholm brain its Paxinos stereotaxic coordinates. Bregma, tilt and squish were then fitted so that coordinates typed in PixelMap match those Paxinos coordinates as closely as possible: bregma **(14682, 10439, 2876) µm** (AP, ML, DV), AP tilt **4.9°**, ML squish **0.96**, DV squish **0.94**, AP squish 1. This bregma is where the Paxinos bregma falls on the Waxholm brain. The tilt is there because the scanned head is not in the flat-skull position (it is pitched by about 5°). The Waxholm atlas also publishes its own bregma (Papp et al. 2014 - (14469, 10374, 2808) µm). That published point lies 0.23 mm from the fitted bregma (0.21 mm anterior, 0.07 mm toward the animal's right, 0.07 mm dorsal). The values were fitted on `whs_sd_rat_39um`; they are also used for the 78 µm atlas and for `whs_sd_swc_female_rat_*`.
+
+- **`rat_waxholm_enhanced_Beau2026`**: the same brain as `whs_sd_39um` with enhanced region annotations (higher granularity, e.g. brainstem nuclei and cerebellar lobules are defined; Maxime Beau, 2026, Brody lab), so a similar bregma and atlas transformations as above. Its bregma is **(14682, 9964.5, 2876) µm**: it differs from the Waxholm rat's in ML only, because this atlas is drawn on a mirror-symmetric version of the Waxholm MRI, whose midline is at the centre of the volume.
+
+- **`rat_waxholm_enhanced_warped_Beau2026`**: the `rat_waxholm_enhanced_Beau2026` atlas resampled into Paxinos coordinates, so bregma is simply the Paxinos bregma, at **(15210, 8989.5, 234) µm** from the atlas' corner, and no transform is applied as Paxinos' coordinates are already in flat-skull stereotaxic coordinates.
 
 - **Other atlases**: if no pre-filled estimate is available (developmental atlases, LSFM templates, non-standard spaces), the bregma fields default to 0 and must be filled in manually.
 
 :::{note}
 The bregma estimates are editable defaults, not ground truth. Individual animals, skull preparation techniques, and the inherent ambiguity of bregma as a skull landmark all introduce variability of 0.1–0.5 mm. If your implant anatomy allows it, verifying against a histological reference section is always preferable to relying on atlas-level estimates alone.
 :::
+
+### Rat atlases provided by PixelMap
+
+Besides the BrainGlobe atlases, PixelMap provides two rat atlases of its own: `rat_waxholm_enhanced_Beau2026` and `rat_waxholm_enhanced_warped_Beau2026`. The two hold the same regions, with the same ids: an enhanced parcellation of the rat brain — the regions of the Waxholm atlas with finer subdivisions inside them, cerebellar lobules, and cerebellar, hippocampal and olfactory layers. They differ in the shape the brain is drawn in:
+
+- Choose **`rat_waxholm_enhanced_warped_Beau2026`** to work with stereotaxic coordinates typed from bregma. It is drawn on a regular grid of the flat-skull stereotaxic frame of the rat, so those coordinates are exact there, and a probe is a straight line of the volume.
+- Choose **`rat_waxholm_enhanced_Beau2026`** to see the regions on the MRI brain's own shape (a mirror-symmetric version of the Waxholm Space MRI template). Typed coordinates are approximate there, as they are on the Waxholm atlas (`whs_sd_rat_*`): about 0.2 mm off (median), 0.5 mm at the 95th percentile. So for a small target, move the tip to the region with [**Move probe tip to...**](#move-probe-tip-to-a-region) rather than typing its coordinates.
+
+Selecting either fills in its bregma, squish and tilt and ticks **Coordinates relative to bregma**; nothing else has to be set.
+
+These atlases ship with PixelMap: they are part of the package, so they are in the atlas dropdown from the start, with nothing to download or install, and they work without an internet connection.
+
+Both are unpublished (Beau M, 2026; a description will follow in a later publication). Template and frame: Waxholm Space atlas of the Sprague Dawley rat brain (Papp EA et al. 2014, NeuroImage 97:374; Kleven H et al. 2023, Nat Methods 20:1822, <https://doi.org/10.1038/s41592-023-02034-3>), CC BY-SA 4.0.
 
 ### The locator figure
 

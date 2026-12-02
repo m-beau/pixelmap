@@ -1,0 +1,37 @@
+# Changelog
+
+Notable changes to PixelMap. Releases up to v1.6.5 are described in the
+[GitHub release notes](https://github.com/m-beau/pixelmap/releases).
+
+## Unreleased
+
+### Added
+
+- Two rat atlases that ship with PixelMap, holding the same regions:
+  `rat_waxholm_enhanced_warped_Beau2026`, drawn in the flat-skull stereotaxic
+  frame of the rat (coordinates typed from bregma are exact there), and
+  `rat_waxholm_enhanced_Beau2026`, drawn on a mirror-symmetric version of the
+  Waxholm Space MRI template. They are not in BrainGlobe's registry: their
+  files (14 MB) are part of the package, so both are in the atlas dropdown
+  from the start, with nothing to download or install. Selecting either fills
+  in its bregma, squish and tilt. See *Rat atlases provided by PixelMap* in
+  the GUI guide.
+- `scripts/check_atlas_reference.py` measures a reference entry (bregma,
+  squish, tilt) against a file of calibration points.
+
+### Changed
+
+- **Waxholm rat atlases (`whs_sd_*`): new default bregma, tilt and squish.**
+  The defaults are now a least-squares fit to a registration of the flat-skull
+  stereotaxic frame onto the Waxholm MRI: bregma (14682, 10439, 2876) µm,
+  AP tilt 4.9°, ML squish 0.96, DV squish 0.94, shown as an estimate (median
+  error 0.2 mm, 95 % within 0.5 mm). Until now they were the bregma published
+  with the Waxholm atlas (Papp et al. 2014), (14469, 10374, 2808) µm, with no
+  tilt or squish, shown as defined; by the same measure that put coordinates
+  0.9 mm off (median). **Coordinates typed relative to bregma on these atlases
+  therefore land in a different place than in v1.6.5 and earlier.** To get the
+  earlier placement back, type the earlier values into the bregma fields and
+  set the squishes to 1 and the tilt to 0. Shareable links and IMRO files are
+  not affected: they hold the probe, its settings and the selected electrodes,
+  and nothing about the atlas or the probe's position in it. An electrode
+  table or PDF exported earlier keeps the regions it was computed with.
