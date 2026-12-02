@@ -389,7 +389,13 @@ function openExplorer(model, onClosed) {
       shape2d.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
       g.closePath();
       g.fillStyle = "rgba(214, 39, 40, 0.16)"; g.fill();
-      g.strokeStyle = PROBE; g.lineWidth = 1.2; g.stroke();
+      // The outline is drawn inside the shape (a stroke clipped to it), so the
+      // outer edge on screen is the shank's own: a stroke centred on the edge
+      // would add its half width on each side, half as much again as the
+      // shank where shanks are first drawn to scale.
+      g.save(); g.clip();
+      g.strokeStyle = PROBE; g.lineWidth = 2 * 1.2; g.stroke();
+      g.restore();
     }
     const sizePx = p.electrode_size / scale;
     if (sizePx < 1.2) return;
@@ -404,11 +410,16 @@ function openExplorer(model, onClosed) {
       for (let m = 1; m < 4; m++) path.lineTo(q[m][0], q[m][1]);
       path.closePath();
     }
-    g.lineWidth = Math.min(1, Math.max(0.5, sizePx / 10));
-    g.fillStyle = "rgba(255, 255, 255, 0.9)"; g.fill(off);
-    g.strokeStyle = "rgba(40, 40, 48, 0.75)"; g.stroke(off);
-    g.fillStyle = PROBE; g.fill(on);
-    g.strokeStyle = "#7d1213"; g.stroke(on);
+    // Outlined inside their squares too, for the same reason.
+    const edge = Math.min(1, Math.max(0.5, sizePx / 10));
+    const paint = (path, fill, stroke) => {
+      g.fillStyle = fill; g.fill(path);
+      g.save(); g.clip(path);
+      g.strokeStyle = stroke; g.lineWidth = 2 * edge; g.stroke(path);
+      g.restore();
+    };
+    paint(off, "rgba(255, 255, 255, 0.9)", "rgba(40, 40, 48, 0.75)");
+    paint(on, PROBE, "#7d1213");
   }
 
   function drawMarkers(v, g) {
