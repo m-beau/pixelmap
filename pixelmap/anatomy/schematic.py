@@ -27,6 +27,13 @@ _PROBE = "#d62728"         # probe trajectory + tip
 _ENTRY = "#1f77b4"         # insertion point + the shank path down from it
 _REGION_ALPHA = 0.6        # region fill opacity
 _OUTLINE_RGBA = (0.2, 0.2, 0.25, 0.8)
+# Pixels a slice is drawn at, along its longer side, before matplotlib scales
+# it into its panel: about what a panel holds when the figure is saved for the
+# click-to-enlarge view (see ChannelmapGUI._fig_to_locator_html). A slice with
+# fewer voxels than this is upsampled first (see _upsample_labels), so that its
+# region borders are smooth lines rather than a staircase of magnified voxels.
+_PANEL_PX = 1000
+_MAX_UPSAMPLE = 4
 # Largest bounding box (voxels) read in one go when resampling an oblique
 # plane; ~32 MB of uint32. See _gather_bounded.
 _GATHER_BUDGET = 8_000_000
@@ -86,6 +93,53 @@ def _outline_rgba(label_img: np.ndarray) -> np.ndarray:
     rgba = np.zeros((*label_img.shape, 4), dtype=float)
     rgba[border] = _OUTLINE_RGBA
     return rgba
+
+
+def _upsample_factor(shape: tuple[int, int]) -> int:
+    """How many pixels per voxel a slice of ``shape`` should be drawn at."""
+    return int(np.clip(_PANEL_PX // max(max(shape), 1), 1, _MAX_UPSAMPLE))
+
+
+def _upsample_labels(label_img: np.ndarray, factor: int) -> np.ndarray:
+    """Enlarge a 2D label image ``factor`` times, with smooth region borders.
+
+    Labels cannot be interpolated, and repeating each voxel ``factor`` times
+    keeps the staircase. Instead each output pixel takes the label that
+    carries the most *bilinear weight* among the four voxels around it: inside
+    a region nothing changes, and a border runs as a smooth line between voxel
+    centres. Only the pixels whose four voxels disagree need the vote — a few
+    percent — so the cost is close to that of a plain enlargement.
+    """
+    if factor <= 1:
+        return label_img
+    n_y, n_x = label_img.shape
+
+    def _axis(n):
+        u = (np.arange(n * factor) + 0.5) / factor - 0.5      # in voxel units
+        lo = np.clip(np.floor(u).astype(np.intp), 0, n - 1)
+        hi = np.minimum(lo + 1, n - 1)
+        return lo, hi, np.clip(u - lo, 0.0, 1.0)
+
+    y0, y1, fy = _axis(n_y)
+    x0, x1, fx = _axis(n_x)
+    a = label_img[np.ix_(y0, x0)]
+    b = label_img[np.ix_(y0, x1)]
+    c = label_img[np.ix_(y1, x0)]
+    d = label_img[np.ix_(y1, x1)]
+    mixed = np.flatnonzero((a != b) | (a != c) | (a != d))
+    if mixed.size == 0:
+        return a
+    rows, cols = np.divmod(mixed, a.shape[1])
+    wy, wx = fy[rows], fx[cols]
+    corners = np.stack([a.ravel()[mixed], b.ravel()[mixed],
+                        c.ravel()[mixed], d.ravel()[mixed]])
+    weights = np.stack([(1 - wy) * (1 - wx), (1 - wy) * wx, wy * (1 - wx), wy * wx])
+    # Each corner's score: the weight of every corner carrying the same label.
+    scores = np.stack([
+        (weights * (corners == corners[k])).sum(axis=0) for k in range(4)])
+    out = a.copy()
+    out.ravel()[mixed] = corners[scores.argmax(axis=0), np.arange(mixed.size)]
+    return out
 
 
 def _hollow(color: str) -> dict:
@@ -179,10 +233,15 @@ def _draw_view(ax, label_img, x_um, y_um, atlas, silhouette, title):
     # extent=(left, right, bottom, top); top = y_um[0] (DV 0) puts dorsal up.
     extent = (float(x_um[0]), float(x_um[-1]), float(y_um[-1]), float(y_um[0]))
     if label_img.any():
+        # Drawn at about the panel's own pixel count, and left to matplotlib's
+        # antialiasing from there: "nearest" drops every other border pixel as
+        # soon as a slice holds more voxels than its panel has pixels (a rat
+        # atlas in the side panel), which is what made the borders look torn.
+        label_img = _upsample_labels(label_img, _upsample_factor(label_img.shape))
         ax.imshow(_region_fill_rgba(label_img, atlas), extent=extent,
-                  origin="upper", aspect="equal", interpolation="nearest", zorder=1)
+                  origin="upper", aspect="equal", interpolation="antialiased", zorder=1)
         ax.imshow(_outline_rgba(label_img), extent=extent,
-                  origin="upper", aspect="equal", interpolation="nearest", zorder=2)
+                  origin="upper", aspect="equal", interpolation="antialiased", zorder=2)
         ax.set_xlim(extent[0], extent[1])
         ax.set_ylim(extent[2], extent[3])
     else:

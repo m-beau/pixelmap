@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import threading
+import weakref
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
@@ -76,6 +77,12 @@ from pixelmap.constants import (
 )
 from pixelmap.error_reporting import guarded
 from pixelmap.error_reporting import notify as _notify
+from pixelmap.gui.atlas_explorer import (
+    AtlasExplorer,
+    ExplorerRequest,
+    build_detail,
+    build_scene,
+)
 from pixelmap.types import Electrode
 from pixelmap.utils import imro, survey, url_share
 from pixelmap.utils.survey import default_survey_range
@@ -137,6 +144,50 @@ def _fval(widget, default: float = 0.0) -> float:
 
 
 _BUTTON_COMPUTE = "Compute anatomical overlay 🧠"
+# The locator figure is saved twice, at two resolutions, at two moments:
+#
+# * on every overlay compute, small, for the side panel (320 px wide on
+#   screen; this is 750 px, enough for a high-density screen). That happens
+#   on every pose edit, so it has to stay cheap: about 0.05 s and 40 KB.
+# * when the user clicks it, large, for the enlarged view that fills the
+#   window (2250 x 2000 px): 0.3 s and 150-250 KB. Only then, because clicks
+#   are rare and pose edits are not; the enlarged view shows the small image
+#   until the large one arrives.
+#
+# Both as WebP: a third of the size of the same picture as PNG.
+_LOCATOR_PANEL_DPI = 200
+_LOCATOR_ZOOM_DPI = 600
+
+
+def _figure_image(fig, dpi: int) -> tuple[str, bytes]:
+    """``(mime type, bytes)`` of a matplotlib figure saved at ``dpi``."""
+    buf = BytesIO()
+    try:
+        fig.savefig(buf, format="webp", bbox_inches="tight", dpi=dpi,
+                    pil_kwargs={"quality": 90, "method": 3})
+        return "image/webp", buf.getvalue()
+    except (KeyError, OSError, ValueError):
+        # A Pillow built without WebP: larger, but always there.
+        buf = BytesIO()
+        fig.savefig(buf, format="png", bbox_inches="tight", dpi=dpi)
+        return "image/png", buf.getvalue()
+
+# Atlas reads the explorer may run at once, over every session of the process
+# (see ChannelmapGUI._serve_explorer). Each is a few tens of ms and of MB; the
+# cap keeps a room full of people exploring from filling the thread pool the
+# overlay computes also use, and bounds what they hold in memory together.
+_EXPLORER_CONCURRENCY = 3
+_explorer_slots_by_loop: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _explorer_slots() -> asyncio.Semaphore:
+    """The semaphore sharing :data:`_EXPLORER_CONCURRENCY` on the running loop."""
+    loop = asyncio.get_running_loop()
+    slots = _explorer_slots_by_loop.get(loop)
+    if slots is None:
+        slots = _explorer_slots_by_loop[loop] = asyncio.Semaphore(_EXPLORER_CONCURRENCY)
+    return slots
+
 _BUTTON_DOWNLOAD = "Download & compute atlas 🧠 ⏳"
 _BUTTON_DOWNLOADING = "Downloading atlas… (first use only)"
 
@@ -431,6 +482,13 @@ class ChannelmapGUI(param.Parameterized):
         self._anatomy_compute_running = False
         self._anatomy_generation = 0
         self._suppress_anatomy_recompute = False
+        # The atlas explorer (see _on_explorer_message): the atlas and warp of
+        # the scene it is showing, the latest detail request not yet served,
+        # and whether a task is serving them.
+        self._explorer_context = None
+        self._explorer_open_request = None
+        self._explorer_pending = None
+        self._explorer_serving = False
         # Set while code (not the user) writes a coordinate triplet, so the
         # write doesn't re-enter the pose watcher; see _coord_writes.
         self._syncing_coords = False
@@ -1513,21 +1571,22 @@ class ChannelmapGUI(param.Parameterized):
             # Reuse this session's figure: building one per render cost 3.1 MB
             # of RSS per overlay compute, and the overlay recomputes on every
             # pose edit.
-            fig = render_locator(
-                req.atlas_name,
-                placement=req.placement,
-                shank_positions=req.probe_xs,
-                y_range=(0.0, req.y_max),
-                bregma_um=req.bregma_um,
-                bregma_label=req.bregma_label,
-                entry_um=req.entry,
-                title_coords=req.title_coords,
-                tip_label_um=req.tip_label,
-                entry_label_um=req.entry_label,
-                fig=req.locator_fig,
-            )
-            result.locator_fig = fig
-            result.locator_html = self._fig_to_locator_html(fig)
+            with self._locator_lock:
+                fig = render_locator(
+                    req.atlas_name,
+                    placement=req.placement,
+                    shank_positions=req.probe_xs,
+                    y_range=(0.0, req.y_max),
+                    bregma_um=req.bregma_um,
+                    bregma_label=req.bregma_label,
+                    entry_um=req.entry,
+                    title_coords=req.title_coords,
+                    tip_label_um=req.tip_label,
+                    entry_label_um=req.entry_label,
+                    fig=req.locator_fig,
+                )
+                result.locator_fig = fig
+                result.locator_html = self._fig_to_locator_html(fig)
         except Exception as exc:  # noqa: BLE001 - a failed locator shouldn't sink the overlay
             print(f"Locator render failed: {exc}")
         # Hand back the chunk buffers this render churned through.  They are
@@ -1649,11 +1708,12 @@ class ChannelmapGUI(param.Parameterized):
 
     def _fig_to_locator_html(self, fig) -> str:
         """Convert a matplotlib figure to an HTML img with click-to-lightbox."""
-        buf = BytesIO()
-        fig.savefig(buf, format="png", bbox_inches="tight", dpi=300)
-        buf.seek(0)
-        b64 = base64.b64encode(buf.read()).decode("utf-8")
-        src = f"data:image/png;base64,{b64}"
+        # The side panel's image. Clicking it shows it enlarged at once, and
+        # asks for the large one (see _LOCATOR_ZOOM_DPI): the event below is
+        # heard by the atlas explorer's component, which is this session's
+        # channel to the server (pixelmap/gui/atlas_explorer.js).
+        mime, data = _figure_image(fig, _LOCATOR_PANEL_DPI)
+        src = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
         return (
             '<div style="cursor:zoom-in;"'
             ' onclick="(function(el){'
@@ -1664,15 +1724,171 @@ class ChannelmapGUI(param.Parameterized):
             'align-items:center;justify-content:center;cursor:zoom-out;\';'
             'var img=document.createElement(\'img\');'
             'img.src=src;'
-            'img.style.cssText=\'max-width:90vw;max-height:90vh;width:auto;height:auto;'
-            'border-radius:8px;box-shadow:0 0 40px rgba(0,0,0,0.5);\';'
+            # Fills the window (the image is larger than most screens), keeping
+            # its proportions; the white backdrop is the figure's own.
+            'img.style.cssText=\'width:97vw;height:96vh;object-fit:contain;'
+            'background:#fff;border-radius:8px;box-shadow:0 0 40px rgba(0,0,0,0.5);\';'
             'lb.appendChild(img);'
+            'window.dispatchEvent(new CustomEvent(\'pixelmap:locator-zoom\','
+            '{detail:{img:img}}));'
             'lb.addEventListener(\'click\',function(){document.body.removeChild(lb);});'
             'document.body.appendChild(lb);'
             '})(this)">'
             f'<img src="{src}" style="width:320px;display:block;">'
             '</div>'
         )
+
+    #################################
+    ##### Advanced atlas explorer ####
+    #################################
+    #
+    # The explorer is drawn by the browser (pixelmap/gui/atlas_explorer.js).
+    # The server answers two messages, both in a worker thread: "open", with
+    # everything the browser needs to explore on its own, and "detail", with
+    # full-resolution labels for the views once they have come to rest.
+
+    def _on_explorer_message(self, message: dict):
+        """A message from the explorer in the browser.  Event loop only."""
+        kind = message.get("type")
+        if kind == "figure":
+            # The locator figure was clicked: send it at full size.
+            pn.state.execute(self._send_locator_figure)
+        elif kind == "open":
+            self._explorer_pending = None
+            self._explorer_open_request = self._explorer_request(
+                gzip=bool(message.get("gzip", True)))
+            pn.state.execute(self._open_explorer)
+        elif kind == "detail":
+            # Only the latest matters: a view that has moved on does not want
+            # the picture of where it was.
+            self._explorer_pending = message
+            pn.state.execute(self._serve_explorer)
+        elif kind == "close":
+            self._explorer_pending = None
+            self._explorer_context = None
+
+    def _explorer_request(self, *, gzip: bool = True) -> ExplorerRequest:
+        """Snapshot what the explorer shows.  Event loop only; no atlas reads.
+
+        The same pose, landmark and coordinate convention as the locator
+        figure (:meth:`_anatomy_request`), so the two agree.
+        """
+        atlas_name = self._selected_atlas_name()
+        bregma_mode = bool(self.bregma_relative_toggle.value)
+        spec = self._origin_spec(atlas_name)
+        bregma_um = None
+        if bregma_mode or spec["status"] in ("defined", "estimate"):
+            bregma_um = self._bregma_origin_um()
+        defined_bregma = spec["status"] == "defined" and spec["landmark"] == "bregma"
+        # How a position is shown in the coordinate fields: a shift and a sign
+        # per axis (see _to_display), read off the function itself.
+        offset = self._to_display((0.0, 0.0, 0.0))
+        sign = tuple(
+            self._to_display(tuple(1.0 if c == axis else 0.0 for c in range(3)))[axis]
+            - offset[axis]
+            for axis in range(3)
+        )
+        selected = self.electrodes.selected
+        shanks = self.positions_df["shank"].tolist()
+        ids = self.positions_df["electrode"].tolist()
+        return ExplorerRequest(
+            atlas_name=atlas_name,
+            placement=self._probe_placement(),
+            entry_um=self._entry_atlas_um(),
+            bregma_um=bregma_um,
+            bregma_label="bregma" if defined_bregma else "bregma (est.)",
+            display_offset=tuple(float(c) for c in offset),
+            display_sign=sign,
+            relative_to=self._landmark_words()[0] if bregma_mode else None,
+            electrode_shanks=tuple(shanks),
+            electrode_xs=tuple(self.positions_df["x"].tolist()),
+            electrode_ys=tuple(self.positions_df["y"].tolist()),
+            electrode_selected=tuple(
+                Electrode(shank, electrode) in selected
+                for shank, electrode in zip(shanks, ids, strict=True)),
+            tip_length_um=float(
+                PROBE_FEATURES.get(self.probe_subtype, {}).get("tip_length_um", 0.0)),
+            gzip=gzip,
+        )
+
+    @pn.io.with_lock
+    async def _send_locator_figure(self):
+        """Save the locator figure large, off the loop, and send it."""
+        try:
+            async with _explorer_slots():
+                image = await asyncio.to_thread(self._locator_figure_image)
+        except Exception as exc:  # noqa: BLE001 - the enlarged view keeps the small image
+            print(f"Enlarged locator figure failed: {exc}")
+            return
+        if image is not None:
+            self.atlas_explorer.send({"type": "figure", "mime": image[0], "data": image[1]})
+
+    def _locator_figure_image(self) -> tuple[str, bytes] | None:
+        """``(mime type, bytes)`` of the locator figure at full size.
+
+        Runs in a worker thread. Saves the figure the last overlay compute
+        drew, as it is: no atlas read, no redraw.
+        """
+        with self._locator_lock:
+            fig = self._locator_fig
+            if fig is None:
+                return None  # the overlay was cleared in the meantime
+            return _figure_image(fig, _LOCATOR_ZOOM_DPI)
+
+    @pn.io.with_lock
+    async def _open_explorer(self):
+        """Build the explorer's scene off the loop and send it."""
+        request = self._explorer_open_request
+        try:
+            if not anatomy_atlas.is_downloaded(request.atlas_name):
+                raise RuntimeError(
+                    f"'{request.atlas_name}' is not downloaded yet: compute the atlas "
+                    "overlay first.")
+            async with _explorer_slots():
+                scene = await asyncio.to_thread(build_scene, request)
+        except Exception as exc:  # noqa: BLE001 - shown in the explorer rather than raised
+            print(f"Atlas explorer failed to open: {exc}")
+            self.atlas_explorer.send({"type": "error", "message": str(exc)})
+            return
+        self._explorer_context = (request.atlas_name, request.warp, request.gzip)
+        self.atlas_explorer.send(scene)
+
+    @pn.io.with_lock
+    async def _serve_explorer(self):
+        """Answer the explorer's detail requests, the latest first and only.
+
+        One task per session at a time; a request arriving while one is being
+        answered replaces whichever was waiting, so a session never has more
+        than one read in flight however fast its views move. Across sessions
+        the reads share :data:`_EXPLORER_CONCURRENCY` slots.
+        """
+        if self._explorer_serving:
+            return
+        self._explorer_serving = True
+        try:
+            while self._explorer_pending is not None and self._explorer_context is not None:
+                message, self._explorer_pending = self._explorer_pending, None
+                atlas_name, warp, compress = self._explorer_context
+                try:
+                    async with _explorer_slots():
+                        reply = await asyncio.to_thread(
+                            self._explorer_detail, atlas_name, warp, message, compress)
+                except Exception as exc:  # noqa: BLE001 - the view keeps what it has
+                    print(f"Atlas explorer detail failed: {exc}")
+                    reply = {"type": "detail", "token": message.get("token"), "views": []}
+                self.atlas_explorer.send(reply)
+        finally:
+            self._explorer_serving = False
+
+    @staticmethod
+    def _explorer_detail(atlas_name, warp, message, compress) -> dict:
+        """One detail reply.  Runs in a worker thread."""
+        try:
+            return build_detail(atlas_name, warp, message, compress=compress)
+        finally:
+            # Hand back the chunk buffers the read went through (see
+            # _compute_anatomy): freed already, this is what unmaps them.
+            anatomy_atlas.reclaim_free_memory()
 
     def _empty_legend_html(self) -> str:
         return (
@@ -3480,9 +3696,19 @@ class ChannelmapGUI(param.Parameterized):
         # Reused across renders (see _compute_anatomy); dropped when the
         # overlay is cleared so an idle session doesn't sit on a canvas.
         self._locator_fig = None
+        # Held by whichever thread is drawing into or saving that figure: an
+        # overlay compute, or the large save for the enlarged view.
+        self._locator_lock = threading.Lock()
         # Hidden until the first overlay is computed; cleared by "Clear overlay".
+        # Opens the interactive view of the same three sections (see
+        # pixelmap.gui.atlas_explorer). Under the figure, so it shows up with it.
+        self.atlas_explorer = AtlasExplorer(
+            handler=self._on_explorer_message, sizing_mode="stretch_width",
+            margin=(0, 10, 0, 10),
+        )
         self.anatomy_locator_section = pn.Column(
             self.anatomy_locator,
+            self.atlas_explorer,
             visible=False,
         )
 
@@ -3758,7 +3984,8 @@ class ChannelmapGUI(param.Parameterized):
                     "target='_blank'>github.com/m-beau/pixelmap</a></strong>"
                     "<br><span style='font-size: 1.0em;'>If you find PixelMap helpful and want to see it <br>improved in the future, <b style='color: red;'>you can help us by "
                     "<br>adding a star ⭐ to the <a href='https://github.com/m-beau/pixelmap' "
-                    "target='_blank'>repo</a> 😊</b></span>"
+                    "target='_blank'>repo</a> and citing the <a href='https://joss.theoj.org/papers/10.21105/joss.11008' "
+                    "target='_blank'>paper</a> 😊</b></span>"
                     "<br><span style='font-size: 1.0em;'>Other projects you may find useful: "
                     "<a href='https://github.com/m-beau/cachecache' target='_blank'>cachecache</a>, "
                     "<a href='https://github.com/m-beau/mplify' target='_blank'>mplify</a></span></div>"

@@ -258,7 +258,7 @@ The anatomical overlay maps every electrode on your probe to a brain region from
 
 Once computed, the overlay draws **colored depth bands** behind each shank in the probe plot. Each band spans a contiguous stretch of electrodes that all fall within the same brain region, filled with that region's atlas color. Thin white boundaries mark the transitions between regions. Region acronyms (e.g. `CA1`, `DG-mo`, `VISp`) appear as labels beside their band. A **region legend** in the right panel lists every traversed region alphabetically by its Allen acronym, with the full region name alongside. Hovering over any electrode still shows its individual depth tooltip; the color bands are a background layer and do not interfere with selection.
 
-A **locator figure** above the legend shows three orthogonal brain-atlas slices — sagittal, coronal, and horizontal — taken through the probe tip, with the probe trajectory drawn in red. A red dot marks the tip; a black dot marks bregma (when bregma mode is active). Click the locator figure to open a full-screen lightbox with a high-resolution version, useful for reading fine region boundaries.
+A **locator figure** above the legend shows three orthogonal brain-atlas slices — sagittal, coronal, and horizontal — taken through the probe tip, with the probe trajectory drawn in red. A red dot marks the tip; a black dot marks bregma (when bregma mode is active). Click the locator figure to enlarge it to the size of the window, redrawn at high resolution, useful for reading fine region boundaries. Under it, **Advanced atlas explorer 🔎** opens an interactive version of the same three views: see [The advanced atlas explorer](#the-advanced-atlas-explorer).
 
 ### Example workflow
 
@@ -405,7 +405,28 @@ Each panel is colored using the atlas's own region color palette at 60% opacity,
 
 If the tip falls outside the atlas volume on a given view, that panel falls back to a whole-brain silhouette so it is never blank.
 
-**Click the locator figure** to open a full-screen lightbox with a high-resolution (300 dpi) rendering. This is especially useful for reading fine boundaries in dense regions like hippocampus or thalamus. Click anywhere outside the image to dismiss the lightbox.
+**Click the locator figure** to enlarge it: it fills the browser window and is redrawn at three times the resolution of the side panel (600 dpi), with smooth region borders. This is especially useful for reading fine boundaries in dense regions like hippocampus or thalamus, and on the rat atlases, whose brain is large for the panel. Click anywhere to dismiss it.
+
+The enlarged figure is still a picture of the three slices through the tip. To look anywhere else in the atlas, or closer, open the explorer.
+
+### The advanced atlas explorer
+
+**Advanced atlas explorer 🔎**, under the locator figure, opens a view of the atlas that fills the window, with the same three sections and the probe in place. It starts with its cross on the probe tip, and shows the atlas, the atlas transformation, the probe position and the selected electrodes as they were when it was opened: close it, change them, and open it again to see the change.
+
+| To | Do |
+|----|----|
+| Move through the atlas | Drag the **cross** on any of the three views (or click where it should go). The other two views follow: each view is the section through the cross, as in FIJI's orthogonal views. |
+| Name a region | Hover over it. Its acronym and full name appear next to the pointer, and its coordinates in the side panel, counted the same way as in the coordinate fields (from bregma when *Coordinates relative to bregma* is on). |
+| Zoom | Scroll over a view. The zoom is centred on the pointer and shared by the three views, which keep the same scale. `+` and `−` zoom on the centre of the view. |
+| Pan | Hold `Shift` and drag, or drag with the right mouse button. |
+| Go back to the probe | **Go to probe tip** (`T`) puts the cross on the tip. **Whole brain** (`F`) shows the whole brain again. |
+| Close | **Close**, or `Esc`. |
+
+**Resolution follows the zoom.** While you drag or scroll, the views are drawn from a lighter copy of the atlas held by your browser, so they follow the pointer without delay; as soon as you stop, they sharpen to the atlas's own resolution for what is on screen. Zoomed in far enough, the squares you see are the atlas's voxels (39 µm on the Waxholm rat atlases, 10 to 100 µm on the mouse atlases, depending on the one selected): there is nothing finer to show.
+
+**The probe is drawn to scale.** Seen from afar a shank would be thinner than a pixel, so each is drawn as a line (red, as in the locator figure) to stay visible. Once the view is about a centimetre across or less, the shanks are drawn at their real size: 70 µm wide and 24 µm thick, with the tapered tip, and, a little closer, each electrode as a 12 µm square, the selected ones in red. A view that looks at the shanks edge-on shows their thickness, not their width. As in the locator figure, the part of a shank that is out of the plane of a section is projected onto it. The tip, the insertion point and bregma are marked as in the locator figure, and a scale bar in each view gives the size.
+
+With an [atlas transformation](#atlas-transformation), the explorer shows the squished and tilted brain, like the locator figure.
 
 ### Region legend
 

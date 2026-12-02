@@ -18,8 +18,27 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
   the GUI guide.
 - `scripts/check_atlas_reference.py` measures a reference entry (bregma,
   squish, tilt) against a file of calibration points.
+- **Advanced atlas explorer.** A button under the locator figure opens a
+  window-filling orthogonal view of the atlas with the probe in place: drag
+  the cross on any of the three views to move through the atlas, hover to read
+  a region's name and coordinates, scroll to zoom (the views sharpen to the
+  atlas's own resolution once the view is still), `Shift`-drag to pan. Seen
+  from afar the shanks are lines; once the view is about a centimetre across
+  they are drawn to scale (70 µm wide, 24 µm thick), with the tip and the
+  electrodes, the selected ones in red. The browser draws it from a light copy
+  of the atlas sent once per opening (0.3 to 0.8 MB), so dragging, zooming and
+  hovering ask nothing of the server; only the sharpening does, a few tens of
+  milliseconds off the event loop, at most three at a time across all users.
+  See *The advanced atlas explorer* in the GUI guide.
 
 ### Changed
+
+- **Locator figure: sharper, and larger when clicked.** Region borders are
+  drawn as smooth lines instead of voxel staircases, in the side panel and in
+  the enlarged figure, which now fills the browser window and is drawn at
+  600 dpi (it was 300 dpi, at most 90 % of the window's width). The large
+  image is only made when the figure is clicked, so updating the overlay sends
+  less than before.
 
 - **Waxholm rat atlases (`whs_sd_*`): new default bregma, tilt and squish.**
   The defaults are now a least-squares fit to a registration of the flat-skull
