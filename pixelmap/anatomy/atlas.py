@@ -552,12 +552,14 @@ def orientation_code(name: str = _DEFAULT_ATLAS) -> str:
 # These let the GUI offer a bregma-relative coordinate mode; they are rough,
 # editable defaults (the Allen CCF has no true fiducial — see AtlasScaling.md).
 #
-# * allen_mouse_*: bregma, DV "squish" and nose-up tilt as baked into the
-#   Neuropixels Trajectory Explorer (Peters), which encodes the cortex-lab/IBL
-#   bregma estimate and the "Toronto MRI" scaling. bregma voxel [ML,AP,DV] =
-#   [570.5, 520, 44] @10µm; DV squish 0.885 (AP/ML default to 1.0 — no trusted
-#   estimate); AP tilt 13° (empirical, between the IBL ~5° estimate and the
-#   ~15° total disagreement with Franklin & Paxinos per AtlasScaling.md).
+# * allen_mouse_*: the cortex-lab/IBL bregma estimate (as in the Neuropixels
+#   Trajectory Explorer), bregma voxel [ML,AP,DV] =
+#   [570.5, 520, 44] @10µm; the full Toronto in-skull MRI scaling (Qiu et al.
+#   2018): AP squish 1.031, ML 0.952, DV 0.885; AP tilt 5.3° (4.5° measured in the
+#   unscaled CCF: the mean coronal tilt of the Duke and Perens in-skull MRI
+#   atlases, levelled on bregma and lambda; see AtlasScaling.md). The tilt is
+#   applied after scaling, so it is the larger value: tan(5.3°) = tan(4.5°) ×
+#   AP squish / DV squish.
 # * kim_mouse, ccfv2_mouse, ccfv2_fiber, allen_mouse_bluebrain_barrels: these are
 #   the *same* Allen adult average template as allen_mouse (verified identical
 #   grid: asr, 13200×8000×11400 µm), so the Allen estimate transfers unchanged.
@@ -610,7 +612,7 @@ def orientation_code(name: str = _DEFAULT_ATLAS) -> str:
 # is an estimate and the GUI says so. scripts/check_atlas_reference.py repeats
 # the measurement of the three rat entries from a file of calibration points.
 _ALLEN_BREGMA_UM = (5200.0, 5705.0, 440.0)
-_ALLEN_CALIB = {"ap_squish": 1.0, "ml_squish": 1.0, "dv_squish": 0.885, "tilt_deg": 13.0}
+_ALLEN_CALIB = {"ap_squish": 1.031, "ml_squish": 0.952, "dv_squish": 0.885, "tilt_deg": 5.3}
 
 
 def _ccf_ref(source: str) -> dict:
@@ -620,20 +622,18 @@ def _ccf_ref(source: str) -> dict:
 
 _ATLAS_REFERENCE = {
     "allen_mouse": _ccf_ref(
-        "the cortex-lab / IBL estimate + Toronto-MRI scaling (Neuropixels "
-        "Trajectory Explorer), modified empirically by Julie Fabre. The Allen "
-        "CCF has no true bregma, so this is approximate"),
+        "the cortex-lab / IBL bregma estimate, the Toronto in-skull MRI "
+        "scaling and the mean tilt of the Duke and Perens in-skull MRI atlases "
+        "(Julie Fabre, AtlasScaling.md). The Allen CCF has no true bregma, so "
+        "this is approximate"),
     "kim_mouse": _ccf_ref(
         "the Allen CCF estimate — the Kim atlas (Chon et al. 2019) shares Allen's "
-        "reference image (verified identical grid), modified empirically by "
-        "Julie Fabre. No true bregma, so this is approximate"),
+        "reference image (verified identical grid). No true bregma, so this is approximate"),
     "ccfv2_mouse": _ccf_ref(
         "the Allen CCF estimate — CCFv2 uses the same average-template grid as "
-        "CCFv3 (and is where the cortex-lab / IBL bregma was derived), modified "
-        "empirically by Julie Fabre. No true bregma, so this is approximate"),
+        "CCFv3 (and is where the cortex-lab / IBL bregma was derived). No true bregma, so this is approximate"),
     "ccfv2_fiber": _ccf_ref(
-        "the Allen CCF estimate — CCFv2 uses the same grid as CCFv3, modified "
-        "empirically by Julie Fabre. No true bregma, so this is approximate"),
+        "the Allen CCF estimate — CCFv2 uses the same grid as CCFv3. No true bregma, so this is approximate"),
     # The Waxholm-Space rats share this frame, so "whs_sd" covers them all:
     # whs_sd_rat at 39 and 78 µm (the entry is in µm) and the SWC female rat
     # registered into WHS (for which it is the best available estimate).
