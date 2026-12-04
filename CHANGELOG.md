@@ -22,7 +22,8 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
   window-filling orthogonal view of the atlas with the probe in place: drag
   the cross on any of the three views to move through the atlas, hover to read
   a region's name and coordinates, scroll to zoom (the views sharpen to the
-  atlas's own resolution once the view is still), `Shift`-drag to pan. Seen
+  atlas's own resolution once the view is still), `Ctrl` + scroll to move
+  through the sections of a view (AP on the coronal one), `Shift`-drag to pan. Seen
   from afar the shanks are lines; once the view is about a centimetre across
   they are drawn to scale (70 µm wide, 24 µm thick), with the tip and the
   electrodes, the selected ones in red. The browser draws it from a light copy

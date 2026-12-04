@@ -446,6 +446,7 @@ The explorer as it opens, here on `allen_mouse_25um` with a four-shank 2.0 probe
 | Move through the atlas | Drag the **cross** on any of the three views (or click where it should go). The other two views follow: each view is the section through the cross, as in FIJI's orthogonal views. |
 | Name a region | Hover over it. Its acronym and full name appear next to the pointer, and its coordinates in the panel between the views, counted the same way as in the coordinate fields (from bregma when *Coordinates relative to bregma* is on). |
 | Zoom | Scroll over a view. The zoom is centred on the pointer and shared by the three views, which keep the same scale. `+` and `−` zoom on the centre of the view. |
+| Scroll through the sections | Hold `Ctrl` and scroll over a view. The cross moves across that view, along the axis it cuts: AP over the coronal view, ML over the sagittal one, DV over the horizontal one. Scrolling down goes posterior, left or ventral. The step follows the zoom, and is never less than one voxel of the atlas per notch of the wheel. A pinch on a trackpad still zooms. |
 | Pan | Hold `Shift` and drag, or drag with the right mouse button. |
 | Go back to the probe | **Go to probe tip** (`T`) puts the cross on the tip. **Whole brain** (`F`) shows the whole brain again. |
 | Bring the probe to the cross | **Move probe tip to cross** puts the probe's tip (its lowest electrode) where the cross is. |

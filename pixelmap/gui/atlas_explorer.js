@@ -35,6 +35,10 @@ const MOVING_PIXELS_MIN = 260000, MOVING_PIXELS_START = 700000; // per view
 const BRAIN_MS_SLOW = 18, BRAIN_MS_QUICK = 9;
 const MAX_DETAIL_PIXELS = 1400000; // per view, asked of the server
 const MIN_SCALE = 0.4; // µm per CSS pixel at the deepest zoom
+// Ctrl + scroll moves the cross through a view: by this many pixels of the
+// two other views per pixel scrolled (a notch of a mouse wheel is about 100),
+// and by no less than one voxel of the atlas per notch.
+const SLICE_PX_PER_PX = 0.1, WHEEL_NOTCH = 100;
 const SHANK_AT_SCALE_PX = 2.5; // shanks are drawn to scale once this wide
 
 const CSS = `
@@ -214,6 +218,10 @@ function openExplorer(model, controls, onClosed) {
   let movingPixels = MOVING_PIXELS_START;
   let minToken = 0; // detail asked for before the brain last changed shape is void
   let hover = null; // {view, label, point}
+  // Whether the Ctrl key itself is down. A wheel event says so too, but also
+  // of a pinch on a trackpad, which has to keep zooming: the key is followed
+  // from the keyboard and from the pointer, which a pinch leaves alone.
+  let ctrlDown = false;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   function close() {
@@ -222,6 +230,7 @@ function openExplorer(model, controls, onClosed) {
     clearTimeout(settleTimer);
     cancelAnimationFrame(frame);
     window.removeEventListener("keydown", onKey, true);
+    for (const type of ["keydown", "keyup", "blur"]) window.removeEventListener(type, onCtrl, true);
     observer.disconnect();
     if (controls) controls.park(); // before the node it sits in goes
     root.remove();
@@ -681,6 +690,7 @@ function openExplorer(model, controls, onClosed) {
     const help = make("div", "pxm-ex-help", cell);
     help.innerHTML = "<b>Drag</b> on any view to move the cross: the two other views follow."
       + "<br><b>Scroll</b> to zoom on the mouse; the picture sharpens when you stop."
+      + "<br><b>Ctrl + scroll</b> to move through the brain, across the view."
       + "<br><b>Shift + drag</b> (or right button) to pan."
       + "<br>Below about 1 cm across, shanks are drawn at their real width, with tip and electrodes."
       + "<br><kbd>F</kbd> whole brain &nbsp; <kbd>T</kbd> probe tip &nbsp; <kbd>+</kbd> <kbd>−</kbd> zoom &nbsp; <kbd>Esc</kbd> close";
@@ -752,6 +762,27 @@ function openExplorer(model, controls, onClosed) {
     moved();
   }
 
+  // Through the volume, across the view: the cross moves along the axis the
+  // view holds fixed (AP on the coronal view), towards posterior, left or
+  // ventral when scrolling down. The two other views keep their place and
+  // show the cross moving.
+  function sliceBy(v, delta) {
+    const f = v.fixed;
+    // One voxel of the atlas, as long as it is along this axis of the views.
+    let perUm = 0;
+    for (let c = 0; c < 3; c++) perUm = Math.max(perUm, Math.abs(M[3 * c + f]) / res[c]);
+    const voxel = perUm > 0 ? 1 / perUm : minRes;
+    const p = cross.slice();
+    p[f] += delta * Math.max(scale * SLICE_PX_PER_PX, voxel / WHEEL_NOTCH);
+    setCross(p);
+    if (hover && hover.view === v) {
+      // The mouse has not moved, but what is under it has.
+      hover.point[f] = cross[f];
+      hover.label = labelAt(hover.point);
+    }
+    moved();
+  }
+
   function fit() {
     for (let c = 0; c < 3; c++) center[c] = (lo[c] + hi[c]) / 2;
     scale = fitScale;
@@ -813,6 +844,7 @@ function openExplorer(model, controls, onClosed) {
       event.preventDefault();
     });
     v.over.addEventListener("pointermove", (event) => {
+      ctrlDown = event.ctrlKey;
       const [sx, sy] = local(event);
       if (mode === "cross") {
         setCross(fromScreen(v, sx, sy));
@@ -839,8 +871,15 @@ function openExplorer(model, controls, onClosed) {
       const [sx, sy] = local(event);
       const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
       tooltip.style.display = "none";
-      zoomAt(v, sx, sy, Math.exp(clamp(delta, -300, 300) * 0.0018));
+      if (ctrlDown && event.ctrlKey) sliceBy(v, clamp(delta, -300, 300));
+      else zoomAt(v, sx, sy, Math.exp(clamp(delta, -300, 300) * 0.0018));
     }, { passive: false });
+  }
+
+  // Before onKey, which leaves keys typed in a field alone: Ctrl is followed
+  // wherever the focus is.
+  function onCtrl(event) {
+    ctrlDown = event.type === "blur" ? false : event.ctrlKey;
   }
 
   function onKey(event) {
@@ -990,6 +1029,7 @@ function openExplorer(model, controls, onClosed) {
   tipButton.addEventListener("click", goToTip);
   closeButton.addEventListener("click", close);
   window.addEventListener("keydown", onKey, true);
+  for (const type of ["keydown", "keyup", "blur"]) window.addEventListener(type, onCtrl, true);
 
   return {
     close,
