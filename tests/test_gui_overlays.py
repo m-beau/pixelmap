@@ -484,6 +484,130 @@ class TestBothOverlaysTogether:
 
 
 # ==========================================================================
+# Shareable link: the whole GUI state
+# ==========================================================================
+
+def _open_link(link: str, extra_atlases=()) -> ChannelmapGUI:
+    """A fresh GUI with a share link applied, as ``create_app`` does."""
+    receiver = ChannelmapGUI()
+    receiver.atlas_name_input.options = [*receiver.atlas_name_input.options, *extra_atlases]
+    assert receiver.apply_url_state(link.split("=", 1)[1])
+    return receiver
+
+
+class TestShareLinkCarriesTheWholeGui:
+    def test_selection_tools_and_export_settings_are_restored(self):
+        sender = ChannelmapGUI()
+        sender.probe_type = "1.0"
+        sender.legacy_imro_mode = True
+        sender.preset = sender.param.preset.objects[1]
+        sender.electrode_input.value = "1-5,7"
+        sender.filename_input.value = "my_channelmap"
+        sender.ap_gain_input.value = 1000.0
+        sender.electrodes.select(Electrode(0, 3))
+
+        receiver = _open_link(sender.build_share_link())
+
+        assert receiver.probe_type == "1.0"
+        assert receiver.legacy_imro_mode is True
+        assert receiver.preset == sender.preset
+        assert receiver.electrode_input.value == "1-5,7"
+        assert receiver.filename_input.value == "my_channelmap"
+        assert receiver.download_imro_button.filename == "my_channelmap.imro"
+        assert receiver.ap_gain_input.value == 1000.0
+        assert receiver.electrodes.selected == sender.electrodes.selected
+
+    def test_the_shank_of_the_textual_selection_is_restored(self):
+        sender = ChannelmapGUI()
+        sender.shank_selector = 2
+
+        assert _open_link(sender.build_share_link()).shank_selector == 2
+
+    def test_an_edited_anatomy_panel_is_restored_field_for_field(self, posed_gui):
+        """Every reseeding widget is involved: atlas, landmark toggle, mode."""
+        posed_gui.bregma_relative_toggle.value = True
+        # A landmark in the middle of the fake brain's top, so that the
+        # craniotomy below is over brain and its surface is found.
+        posed_gui.bregma_ap_input.value = 2400.0
+        posed_gui.bregma_ml_input.value = 2500.0
+        posed_gui.bregma_dv_input.value = 900.0
+        posed_gui.dv_squish_input.value = 0.93
+        posed_gui.tilt_input.value = 3.5
+        posed_gui.coord_mode_input.value = "Insertion"
+        posed_gui.entry_ap_input.value = 150.0
+        posed_gui.entry_ml_input.value = -200.0
+        posed_gui.tip_depth_input.value = 2500.0
+        posed_gui.pitch_input.value = 12.0
+        posed_gui.yaw_input.value = -7.5
+        posed_gui.shank_orientation_input.value = 45.0
+        posed_gui.region_search_input.value_input = "deep"
+        sent = posed_gui._anatomy_share_state()
+        assert sent["overlay"] is False and None not in sent["entry"]
+
+        receiver = _open_link(posed_gui.build_share_link(), [FAKE_ATLAS])
+
+        assert receiver._anatomy_share_state() == sent
+        assert receiver._anatomy_overlay_active is False
+        # Insertion mode on arrival too: the tip is the derived, greyed-out one.
+        assert receiver.tip_ap_input.disabled and not receiver.entry_ap_input.disabled
+        assert receiver.region_search_input.value == "deep"
+        assert receiver.region_results.visible  # the search ran on the restored text
+
+    def test_a_computed_overlay_is_computed_again_on_arrival(self, posed_gui):
+        posed_gui.pitch_input.value = 10.0
+        posed_gui.compute_anatomy_overlay()
+        sent = posed_gui._anatomy_share_state()
+        assert sent["overlay"] is True
+
+        receiver = _open_link(posed_gui.build_share_link(), [FAKE_ATLAS])
+        try:
+            assert receiver._anatomy_overlay_active is True
+            assert receiver._anatomy_share_state() == sent
+            assert receiver.region_band_source.data == posed_gui.region_band_source.data
+            assert receiver.anatomy_locator_section.visible is True
+        finally:
+            receiver.clear_anatomy_overlay()
+
+    def test_an_origin_located_later_does_not_replace_the_links_values(self, posed_gui):
+        posed_gui.bregma_ap_input.value = 2400.0
+        posed_gui.dv_squish_input.value = 0.93
+        receiver = _open_link(posed_gui.build_share_link(), [FAKE_ATLAS])
+
+        receiver._fill_reference_params()  # what locating an AC origin ends with
+        assert receiver.bregma_ap_input.value == 2400.0
+        assert receiver.dv_squish_input.value == 0.93
+
+        # A newly picked atlas starts from its own defaults again.
+        receiver.atlas_name_input.value = "allen_mouse_25um"
+        receiver._fill_reference_params()
+        assert receiver.dv_squish_input.value != 0.93
+
+    def test_an_atlas_missing_on_arrival_leaves_the_anatomy_panel_alone(self, posed_gui):
+        posed_gui.pitch_input.value = 10.0
+        receiver = ChannelmapGUI()
+        before = receiver._anatomy_share_state()
+
+        assert receiver.apply_url_state(posed_gui.build_share_link().split("=", 1)[1])
+        assert receiver._anatomy_share_state() == before
+
+    def test_a_link_without_the_new_state_leaves_the_controls_alone(self):
+        from pixelmap.utils import url_share
+
+        receiver = ChannelmapGUI()
+        before = receiver._anatomy_share_state()
+        filename = receiver.filename_input.value
+        old_link = url_share.encode_state(
+            probe_type=receiver.probe_type, probe_subtype=receiver.probe_subtype,
+            reference_id="External", ap_gain=None, lf_gain=None, hp_filter=None,
+            electrodes=[(0, 1), (0, 2)])
+
+        assert receiver.apply_url_state(old_link)
+        assert len(receiver.electrodes.selected) == 2
+        assert receiver._anatomy_share_state() == before
+        assert receiver.filename_input.value == filename
+
+
+# ==========================================================================
 # Document locking around the async compute-overlay callback
 # ==========================================================================
 

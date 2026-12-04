@@ -510,6 +510,10 @@ class ChannelmapGUI(param.Parameterized):
         # brain surface (see _drain_entry_settle).
         self._entry_surface_dirty = False
         self._entry_surface_running = False
+        # The atlas whose landmark, squish and tilt fields were filled from a
+        # share link (see _restore_anatomy_state): an origin located from the
+        # atlas later must not write over them. Forgotten on an atlas switch.
+        self._restored_reference_atlas = None
 
         # Load initial data
         self.load_probe_data()
@@ -2012,6 +2016,7 @@ class ChannelmapGUI(param.Parameterized):
         The field updates are batched under a recompute guard so a single atlas
         switch triggers one overlay refresh, not one per field changed.
         """
+        self._restored_reference_atlas = None  # this atlas starts from its defaults
         with self._anatomy_recompute_suppressed():
             self._update_reference_params(*events)
             # Landmark-relative coordinates whenever the atlas has a landmark:
@@ -2058,9 +2063,14 @@ class ChannelmapGUI(param.Parameterized):
             self._fill_reference_params()
 
     def _fill_reference_params(self):
-        """Refill the origin fields and banner without triggering a recompute."""
-        with self._anatomy_recompute_suppressed():
-            self._update_reference_params()
+        """Refill the origin fields and banner without triggering a recompute.
+
+        The fields are left alone when a share link filled them for this
+        atlas: the link's values are the ones its overlay was made with.
+        """
+        if self._restored_reference_atlas != self._selected_atlas_name():
+            with self._anatomy_recompute_suppressed():
+                self._update_reference_params()
         self.bregma_hint.value = self._bregma_hint_text()
 
     def _refresh_compute_button(self):
@@ -2794,10 +2804,12 @@ class ChannelmapGUI(param.Parameterized):
         )
 
     def apply_url_state(self, encoded: str) -> bool:
-        """Restore a selection previously serialized via build_share_link.
+        """Restore the GUI state previously serialized via build_share_link.
 
         Returns True if the state was applied, False if the payload was
-        invalid or the embedded probe/subtype is unknown.
+        invalid or the embedded probe/subtype is unknown. A link made before
+        the anatomy panel and the other controls were part of it restores the
+        probe, its settings and the selection, and leaves the rest as it is.
         """
         state = url_share.decode_state(encoded)
         if state is None:
@@ -2831,9 +2843,132 @@ class ChannelmapGUI(param.Parameterized):
         for shank_id, electrode_id in state["electrodes"]:
             self.electrodes.select(Electrode(shank_id, electrode_id))
 
+        # The other controls, after the probe: switching probe resets the
+        # presets, the shanks on offer and the filename.
+        if state["legacy_imro"] is not None:
+            self.legacy_imro_mode = state["legacy_imro"]
+        if state["preset"] in self.param.preset.objects:
+            self.preset = state["preset"]
+        if state["text_shank"] in self.param.shank_selector.objects:
+            self.shank_selector = state["text_shank"]
+        if state["electrode_text"] is not None:
+            self.electrode_input.value = state["electrode_text"]
+        if state["filename"]:
+            self.filename_input.value = state["filename"]
+            self.update_filename()
+
         self.update_electrode_colors()
         self.update_electrode_counter()
         self.refresh_undo_buttons()
+
+        if state["anatomy"] is not None:
+            self._restore_anatomy_state(state["anatomy"])
+        return True
+
+    def _anatomy_share_state(self) -> dict[str, Any]:
+        """The anatomy panel as a share link holds it (``url_share._ANATOMY_FIELDS``).
+
+        Every field of the panel as it reads, derived ones included: the
+        insertion point is where the trajectory meets the brain surface, which
+        only the atlas knows, so it travels with the link rather than being
+        blank until the atlas has been read on arrival.
+        """
+        return {
+            "atlas": self._selected_atlas_name(),
+            "overlay": self._anatomy_overlay_active,
+            "coord_mode": self.coord_mode_input.value,
+            "tip": tuple(w.value for w in self._tip_inputs),
+            "entry": (self.entry_ap_input.value, self.entry_ml_input.value, self._entry_dv),
+            "depth": self.tip_depth_input.value,
+            "pitch": self.pitch_input.value,
+            "yaw": self.yaw_input.value,
+            "roll": self.shank_orientation_input.value,
+            "relative": bool(self.bregma_relative_toggle.value),
+            "landmark": tuple(w.value for w in (
+                self.bregma_ap_input, self.bregma_ml_input, self.bregma_dv_input)),
+            "squish": tuple(w.value for w in (
+                self.ap_squish_input, self.ml_squish_input, self.dv_squish_input)),
+            "tilt": self.tilt_input.value,
+            "region_query": self.region_search_input.value_input,
+        }
+
+    def _restore_anatomy_state(self, anatomy: dict[str, Any]) -> bool:
+        """Put the anatomy panel in the state a share link holds.
+
+        The inverse of :meth:`_anatomy_share_state`. False, with the panel
+        untouched, when the link's atlas is not one this installation offers:
+        its coordinates and transformation would mean nothing in another
+        brain.
+
+        Order matters, because the widgets reseed one another: picking an
+        atlas refills the landmark, the transformation and the tip, ticking
+        the landmark toggle reseeds the tip, and switching the coordinate
+        mode restarts the insertion point. So those three go first and the
+        fields they reseed after, all as one batch that neither mirrors
+        coordinates nor recomputes; the overlay, if the link has one, is
+        computed once at the end.
+        """
+        atlas = anatomy.get("atlas")
+        if atlas is not None and atlas not in self.atlas_name_input.options:
+            print(f"Share link: atlas '{atlas}' is not available here; anatomy panel left as is.")
+            return False
+
+        def put(widget, value):
+            # A link is typed by anyone: keep a number within the field's range.
+            if value is not None:
+                low, high = getattr(widget, "start", None), getattr(widget, "end", None)
+                if low is not None:
+                    value = max(float(low), value)
+                if high is not None:
+                    value = min(float(high), value)
+            widget.value = value
+
+        with self._anatomy_recompute_suppressed(), self._coord_writes():
+            if atlas is not None and atlas != self._selected_atlas_name():
+                self.atlas_name_input.value = atlas
+            if "relative" in anatomy:
+                self.bregma_relative_toggle.value = anatomy["relative"]
+            if anatomy.get("coord_mode") in self.coord_mode_input.options:
+                self.coord_mode_input.value = anatomy["coord_mode"]
+
+            groups = {
+                "landmark": (self.bregma_ap_input, self.bregma_ml_input, self.bregma_dv_input),
+                "squish": (self.ap_squish_input, self.ml_squish_input, self.dv_squish_input),
+                "tip": self._tip_inputs,
+            }
+            for name, widgets in groups.items():
+                if name in anatomy:
+                    for widget, value in zip(widgets, anatomy[name], strict=True):
+                        put(widget, value)
+            singles = {
+                "tilt": self.tilt_input,
+                "pitch": self.pitch_input,
+                "yaw": self.yaw_input,
+                "roll": self.shank_orientation_input,
+                "depth": self.tip_depth_input,
+            }
+            for name, widget in singles.items():
+                if name in anatomy:
+                    put(widget, anatomy[name])
+            if "entry" in anatomy:
+                entry_ap, entry_ml, self._entry_dv = anatomy["entry"]
+                put(self.entry_ap_input, entry_ap)
+                put(self.entry_ml_input, entry_ml)
+        if "landmark" in anatomy or "squish" in anatomy or "tilt" in anatomy:
+            self._restored_reference_atlas = self._selected_atlas_name()
+
+        query = anatomy.get("region_query")
+        if query:
+            self.region_search_input.value = query        # what the box shows
+            self.region_search_input.value_input = query  # what the search listens to
+
+        if anatomy.get("overlay"):
+            self._set_anatomy_overlay_active(True)
+            # Once the page is up (at once, outside a served session): the
+            # compute downloads the atlas if need be, like the Compute button.
+            pn.state.onload(self._request_anatomy_recompute)
+        elif self._anatomy_overlay_active:
+            self.clear_anatomy_overlay()
         return True
 
     def update_share_link(self):
@@ -2891,7 +3026,13 @@ class ChannelmapGUI(param.Parameterized):
             self.redo_button.disabled = not self.electrodes.can_redo()
 
     def build_share_link(self) -> str:
-        """Encode the current selection as a query string fragment.
+        """Encode the current GUI state as a query string fragment.
+
+        Everything the controls hold: the probe, its recording settings and
+        the selection, the legacy-IMRO toggle, the preset and textual-selection
+        inputs, the download filename and the anatomy panel. Not the contents
+        of uploaded files (IMRO, activity survey), nor what is only a view of
+        the page (zoom, scroll, the open atlas explorer).
 
         Returns just the query string (e.g. ``?cfg=...``) — the GUI prepends
         the live origin + path on the client side so this method stays
@@ -2905,6 +3046,12 @@ class ChannelmapGUI(param.Parameterized):
             lf_gain=self.lf_gain_input.value,
             hp_filter=self.hardware_hp_filter_on,
             electrodes=[(e.shank_id, e.electrode_id) for e in self.electrodes.selected],
+            legacy_imro=self.legacy_imro_mode,
+            preset=self.preset,
+            text_shank=self.shank_selector,
+            electrode_text=self.electrode_input.value,
+            filename=self.filename_input.value,
+            anatomy=self._anatomy_share_state(),
         )
         return f"?{url_share.QUERY_PARAM}={encoded}"
 

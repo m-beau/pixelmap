@@ -39,6 +39,18 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
 
 ### Changed
 
+- **Shareable links hold the whole state of the interface.** On top of the
+  probe, its recording settings and the selected electrodes, a link now
+  carries the *legacy IMRO* tick box, the selected preset, the shank and text
+  of the textual selection, the download filename, and the anatomy panel:
+  atlas, tip / insertion mode and coordinates, insertion depth, pitch, yaw and
+  roll, the *relative to bregma* toggle and the landmark, the squishes and
+  tilt, the region search text, and whether an overlay is computed (opening
+  such a link computes it again). Not included: the contents of uploaded
+  files (IMRO, activity survey) and view-only state (plot zoom and scroll,
+  the atlas explorer). Links made with earlier versions still open, and
+  restore what they held. See *Shareable link* in the GUI guide.
+
 - **Locator figure: sharper, and larger when clicked.** Region borders are
   drawn as smooth lines instead of voxel staircases, in the side panel and in
   the enlarged figure, which now fills the browser window and is drawn at
@@ -56,7 +68,9 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
   0.9 mm off (median). **Coordinates typed relative to bregma on these atlases
   therefore land in a different place than in v1.6.5 and earlier.** To get the
   earlier placement back, type the earlier values into the bregma fields and
-  set the squishes to 1 and the tilt to 0. Shareable links and IMRO files are
-  not affected: they hold the probe, its settings and the selected electrodes,
-  and nothing about the atlas or the probe's position in it. An electrode
+  set the squishes to 1 and the tilt to 0. IMRO files and shareable links made
+  with v1.6.5 and earlier are not affected: they hold the probe, its settings
+  and the selected electrodes, and nothing about the atlas or the probe's
+  position in it. (Links made from now on do hold them, landmark and
+  transformation included, so they reopen as they were made.) An electrode
   table or PDF exported earlier keeps the regions it was computed with.

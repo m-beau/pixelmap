@@ -194,7 +194,19 @@ These are the fields the hover tooltip shows for one electrode, for the whole pr
 
 ### Shareable link
 
-Click **Get shareable link** in the right panel to encode your entire current configuration — probe type, subtype, reference, gain settings, and the full electrode selection — into a URL. The link is immediately copied to your clipboard, and the button label updates to confirm the copy. The generated URL is also shown as a selectable text box so you can copy it manually.
+Click **Get shareable link** in the right panel to encode the whole state of the interface into a URL. The link is immediately copied to your clipboard, and the button label updates to confirm the copy. The generated URL is also shown as a selectable text box so you can copy it manually.
+
+The link holds:
+
+- the **probe and recording settings**: probe group, part number, reference, gains and hardware filter, and the *legacy IMRO* tick box;
+- the full **electrode selection**;
+- the **selection inputs**: the preset picked in the dropdown, and the shank and text of the textual selection;
+- the **filename** of the downloads;
+- the **anatomy panel**: the atlas, the tip / insertion coordinate mode, the tip and insertion coordinates, the insertion depth, pitch, yaw and roll, the *relative to bregma* toggle and the landmark coordinates, the atlas transformation (squishes and tilt), the text of the region search, and whether an overlay is computed. Opening a link made with an overlay on screen computes that overlay again, downloading the atlas first if it is not there yet, as the *Compute* button would.
+
+It does not hold the contents of uploaded files (an IMRO file, an activity survey and its colour range), nor what is only a view of the page: the zoom and scroll of the probe plot, the active selection tool, and the atlas explorer (whether it is open, and where its cross and zoom are). If the atlas of a link is not available in the installation that opens it, the anatomy panel is left as it is and the rest is restored.
+
+Links made with earlier versions still open: they restore the probe, its settings and the selection, which is all they held.
 
 Clicking the button again always re-copies the latest link, even if the configuration hasn't changed.
 
