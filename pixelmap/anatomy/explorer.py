@@ -7,14 +7,17 @@ frame and would make each user's dragging everybody's latency.  So the server
 hands out *labels* and the browser does everything else (slicing, colours,
 borders, the cross, hover names, zoom):
 
-* :func:`coarse_volume` — the whole annotation, subsampled to about ten
-  million voxels and gzipped (0.3–0.8 MB).  Sent once when the explorer opens;
-  from then on moving the cross or panning costs the server nothing.  Built
-  once per atlas per process and shared by every session (0.1–1.2 s).
+* :func:`coarse_volume` — the whole annotation, gzipped: as it is when it
+  holds no more than :data:`COARSE_VOXELS` (allen_mouse_25um: 3.7 MB),
+  subsampled otherwise (whs_sd_rat_39um, every other voxel: 0.8 MB).  Sent
+  once when the explorer opens; from then on moving the cross or panning costs
+  the server nothing.  It is what the views are drawn from while the cross is
+  dragged, so its resolution is how sharp they are then.  Built once per atlas
+  per process and shared by every session (0.1–2.5 s).
 * :func:`plane_labels` — the labels of one view at the atlas's own resolution,
-  for the rectangle on screen.  Asked for when the view comes to rest, so a
-  zoomed-in view is as sharp as the atlas allows.  Reads only the chunks under
-  that rectangle (5–60 ms).
+  for the rectangle on screen.  Asked for when the view comes to rest, if the
+  atlas was subsampled, so a zoomed-in view is as sharp as the atlas allows.
+  Reads only the chunks under that rectangle (5–60 ms).
 
 Both carry *region indices* (``uint16``) rather than the atlas's label values,
 which can be large and sparse: :func:`region_table` lists what each index is.
@@ -30,6 +33,7 @@ from __future__ import annotations
 import functools
 import gzip
 import threading
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -45,11 +49,13 @@ from pixelmap.anatomy.transform import AtlasWarp
 #: as the locator figure (:func:`pixelmap.anatomy.schematic.render_locator`).
 VIEWS: tuple[tuple[int, int, int], ...] = ((1, 0, 2), (0, 1, 2), (2, 1, 0))
 
-#: Voxels the subsampled volume may hold: 24 MB in the browser as ``uint16``.
-COARSE_VOXELS = 12_000_000
+#: Voxels the subsampled volume may hold: 160 MB in the browser as ``uint16``.
+#: Enough for allen_mouse_25um (77 M voxels) to be sent whole; the 39 µm rat
+#: atlases keep every other voxel, allen_mouse_10um every third.
+COARSE_VOXELS = 80_000_000
 #: Pixels one call to :func:`plane_labels` may return (a 4K-wide view is less).
 MAX_PLANE_PIXELS = 1_600_000
-#: Subsampled volumes kept in memory, gzipped (under 1 MB each).
+#: Subsampled volumes kept in memory, gzipped (a few MB each at most).
 _COARSE_KEPT = 4
 
 #: Index of everything outside the brain, and of a label the atlas does not
@@ -129,9 +135,9 @@ def coarse_volume(atlas_name: str) -> CoarseVolume:
     """The subsampled volume of ``atlas_name``, built on first use.
 
     Reads the whole annotation once, a slab at a time, keeping one voxel in
-    ``stride**3``: peak memory is one slab, and what is kept is the gzipped
-    result.  Serialised, so that twenty sessions opening the explorer together
-    build it once and not twenty times.
+    ``stride**3`` and compressing as it goes: peak memory is one slab, and
+    what is kept is the gzipped result.  Serialised, so that twenty sessions
+    opening the explorer together build it once and not twenty times.
     """
     with _coarse_lock:
         kept = _coarse.get(atlas_name)
@@ -142,13 +148,14 @@ def coarse_volume(atlas_name: str) -> CoarseVolume:
         table = region_table(atlas_name)
         k = coarse_stride(annotation.shape)
         half = k // 2
-        parts = [
-            table.indices(block[(half - start) % k::k, half::k, half::k])
-            for start, _stop, block in annotation._slabs()
-        ]
-        coarse = np.ascontiguousarray(np.concatenate(parts), dtype="<u2")
-        kept = CoarseVolume(k, tuple(int(n) for n in coarse.shape),
-                            gzip.compress(coarse.tobytes(), compresslevel=6, mtime=0))
+        packer = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)  # a gzip stream
+        packed = []
+        for start, _stop, block in annotation._slabs():
+            part = table.indices(block[(half - start) % k::k, half::k, half::k])
+            packed.append(packer.compress(np.ascontiguousarray(part, dtype="<u2").tobytes()))
+        packed.append(packer.flush())
+        kept = CoarseVolume(k, tuple(len(range(half, int(n), k)) for n in annotation.shape),
+                            b"".join(packed))
         _coarse[atlas_name] = kept
         while len(_coarse) > _COARSE_KEPT:
             _coarse.popitem(last=False)

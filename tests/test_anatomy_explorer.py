@@ -66,9 +66,9 @@ class TestRegionTable:
 class TestCoarseVolume:
     @pytest.mark.parametrize("shape, stride", [
         ((4, 4, 4), 1),
-        ((528, 320, 456), 2),      # allen_mouse_25um
-        ((1024, 512, 512), 3),     # the rat atlases at 39 µm
-        ((1320, 800, 1140), 5),    # allen_mouse_10um
+        ((528, 320, 456), 1),      # allen_mouse_25um: sent whole
+        ((1024, 512, 512), 2),     # the rat atlases at 39 µm
+        ((1320, 800, 1140), 3),    # allen_mouse_10um
     ])
     def test_the_stride_keeps_it_under_the_budget(self, shape, stride):
         assert explorer.coarse_stride(shape) == stride

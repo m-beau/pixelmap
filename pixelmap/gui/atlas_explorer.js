@@ -1,9 +1,11 @@
 // The advanced atlas explorer (see atlas_explorer.py for the protocol).
 //
 // Everything interactive happens here, in the browser: the server sends the
-// atlas once, subsampled, when the explorer opens, and is asked again only
-// for full-resolution labels of what is on screen once the view has come to
-// rest. Dragging the cross, panning and zooming therefore cost it nothing.
+// atlas once when the explorer opens (whole if it is small enough, subsampled
+// otherwise), and is asked again only for full-resolution labels of what is
+// on screen once the view has come to rest, where the copy held here is
+// coarser than that. Dragging the cross, panning and zooming therefore cost
+// it nothing.
 //
 // Beside the views sits a copy of the anatomy panel's probe-placement
 // controls: Panel widgets, rendered by Panel and only placed here. Whatever
@@ -25,8 +27,12 @@ const ENTRY = "#1f77b4";
 const REGION_ALPHA = 0.6; // as in the locator figure
 const EDGE_RGB = [58, 58, 70];
 const SETTLE_MS = 180; // stillness before asking the server for detail
-const FAST_PIXELS = 260000; // per view, while the view is moving
 const FULL_PIXELS = 1500000; // per view, at rest
+// While a view is moving it is drawn with as many pixels as keep the brain's
+// share of a frame between these two costs on this machine, from
+// MOVING_PIXELS_MIN up to what it has at rest (see draw).
+const MOVING_PIXELS_MIN = 260000, MOVING_PIXELS_START = 700000; // per view
+const BRAIN_MS_SLOW = 18, BRAIN_MS_QUICK = 9;
 const MAX_DETAIL_PIXELS = 1400000; // per view, asked of the server
 const MIN_SCALE = 0.4; // µm per CSS pixel at the deepest zoom
 const SHANK_AT_SCALE_PX = 2.5; // shanks are drawn to scale once this wide
@@ -205,6 +211,7 @@ function openExplorer(model, controls, onClosed) {
   let views = [];
   let info = null;
   let interacting = false, settleTimer = 0, frame = 0, token = 0, refining = false;
+  let movingPixels = MOVING_PIXELS_START;
   let minToken = 0; // detail asked for before the brain last changed shape is void
   let hover = null; // {view, label, point}
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -360,7 +367,9 @@ function openExplorer(model, controls, onClosed) {
     const L = v.L;
     const step = (scale * v.W) / w; // µm per rendered pixel
     const sx0 = center[v.x] - (w / 2 - 0.5) * step, sy0 = center[v.y] - (h / 2 - 0.5) * step;
-    const smooth = q >= 1;
+    // Smooth borders wherever they would show as a staircase: a voxel of the
+    // volume wider than a pixel, also in the lighter picture of a moving view.
+    const smooth = q >= 1 || kStride * minRes > step * 1.2;
     const d = detailFor(v);
     let i0 = w, i1 = -1, j0 = h, j1 = -1;
     if (d) {
@@ -531,24 +540,39 @@ function openExplorer(model, controls, onClosed) {
 
   function quality(v, full) {
     const area = Math.max(1, v.W * v.H);
-    return full ? Math.min(dpr, Math.sqrt(FULL_PIXELS / area)) : Math.min(1, Math.sqrt(FAST_PIXELS / area));
+    return Math.min(dpr, Math.sqrt((full ? FULL_PIXELS : movingPixels) / area));
   }
 
   function draw() {
     frame = 0;
     if (closed || !scene) return;
     const began = performance.now();
+    let brainMs = -1; // what drawing the brain cost, if any of it was redrawn
     for (const v of views) {
       if (v.W < 2 || v.H < 2) continue;
       const q = quality(v, !interacting);
       // While something moves, a view whose own picture has not changed
       // keeps its sharp rendering: only what changed is redrawn, fast.
-      if (v.key !== baseKey(v) || (!interacting && v.q < q - 1e-6)) renderBase(v, q);
+      if (v.key !== baseKey(v) || (!interacting && v.q < q - 1e-6)) {
+        const t = performance.now();
+        renderBase(v, q);
+        brainMs = Math.max(brainMs, 0) + performance.now() - t;
+      }
       drawOverlay(v);
     }
     updateInfo();
+    if (interacting && brainMs >= 0) {
+      // A moving view is as sharp as this machine draws without lagging
+      // behind the mouse: fewer pixels after a slow frame, more after a
+      // quick one, and nothing in between so that it does not flicker. Only
+      // the brain is timed: the probe costs the same however sharp that is.
+      if (brainMs > BRAIN_MS_SLOW) movingPixels = Math.max(MOVING_PIXELS_MIN, movingPixels * 0.75);
+      else if (brainMs < BRAIN_MS_QUICK) movingPixels = Math.min(FULL_PIXELS, movingPixels * 1.15);
+    }
     // For whoever wonders how fast this is: the last frame's cost, on the node.
     root.dataset.frameMs = (performance.now() - began).toFixed(1);
+    root.dataset.brainMs = brainMs.toFixed(1);
+    root.dataset.movingPixels = String(Math.round(movingPixels));
     root.dataset.frames = String(Number(root.dataset.frames || 0) + 1);
     root.dataset.pitch = views.map((v) => (detailFor(v) ? v.detail.pitch.toFixed(2) : "coarse")).join(" ");
     root.dataset.scale = scale.toFixed(3);
@@ -881,7 +905,10 @@ function openExplorer(model, controls, onClosed) {
   // is the same; only how it is sampled may differ.
   function applyPose(message) {
     const before = `${M}|${T}`;
+    const oldTip = scene.markers.tip;
     for (const part of ["to_atlas", "bounds", "display", "markers", "probe"]) scene[part] = message[part];
+    const tip = scene.markers.tip;
+    const apart = (a, b, um) => a.some((value, c) => Math.abs(value - b[c]) > um);
     setFrame();
     if (`${M}|${T}` !== before) {
       // A new squish or tilt: the sharp pictures are of the brain as it was.
@@ -892,7 +919,12 @@ function openExplorer(model, controls, onClosed) {
     renderLegend();
     hover = null; tooltip.style.display = "none";
     layout();
-    moved();
+    // The tip was moved (typed in, or a region picked from the search): the
+    // cross follows it, as "Go to probe tip" would. Not when it was moved to
+    // the cross, which is there already (to the 0.1 µm the tip's fields are
+    // rounded to): the views stay as they are.
+    if (apart(tip, oldTip, 0.01) && apart(tip, cross, 0.075)) goToTip();
+    else moved();
   }
 
   async function start(message) {
