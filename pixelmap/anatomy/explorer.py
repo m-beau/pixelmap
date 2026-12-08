@@ -71,6 +71,9 @@ class RegionTable:
     acronyms: tuple[str, ...]
     names: tuple[str, ...]
     rgb: tuple[tuple[int, int, int], ...]
+    #: Index of the structure each one is part of in the atlas's hierarchy
+    #: (``OUTSIDE`` for one at the top, or whose parent the atlas does not list).
+    parents: tuple[int, ...] = ()
 
     def indices(self, labels: np.ndarray) -> np.ndarray:
         """Atlas label values → region indices (``uint16``), same shape."""
@@ -97,14 +100,20 @@ def region_table(atlas_name: str) -> RegionTable:
         raise ValueError(f"{atlas_name} has too many structures for the explorer")
     acronyms, names, rgb = ["", "?"], ["outside the brain", "not in the atlas's structure list"], [
         (255, 255, 255), (200, 200, 200)]
+    index_of = {label: FIRST_REGION + n for n, label in enumerate(labels)}
+    parents = [OUTSIDE, OUTSIDE]
     for label in labels:
         entry = structures[label]
+        # The path runs from the root down to the structure itself.
+        path = entry.get("structure_id_path") or ()
+        parent = index_of.get(int(path[-2]), OUTSIDE) if len(path) >= 2 else OUTSIDE
+        parents.append(OUTSIDE if parent == index_of[label] else parent)
         acronyms.append(str(entry.get("acronym", f"id{label}")))
         names.append(str(entry.get("name", "")))
         triplet = entry.get("rgb_triplet", (200, 200, 200))
         rgb.append((int(triplet[0]), int(triplet[1]), int(triplet[2])))
     return RegionTable(np.asarray(labels, dtype=np.int64), tuple(acronyms), tuple(names),
-                       tuple(rgb))
+                       tuple(rgb), tuple(parents))
 
 
 @dataclass(frozen=True)

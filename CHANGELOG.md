@@ -35,8 +35,17 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
   and the Compute / Clear buttons), so the probe and the atlas transformation
   can be changed from inside it, and a **Move probe tip to cross** button that
   puts the tip where the cross is. Its legend quotes the coordinates of the
-  tip and of the insertion point, like the locator figure's. See *The advanced
-  atlas explorer* in the GUI guide.
+  tip and of the insertion point, like the locator figure's. Under the
+  controls, and only in the explorer, **Highlight regions** searches the atlas
+  like *Move probe tip to...* does and adds the regions picked to a list, each
+  outlined in blue on the three views until it is crossed off the list. A
+  **3D view** button swaps the sections for the whole brain in 3D, drawn by
+  the browser with WebGL from the atlas it already holds: the brain's major
+  divisions as see-through surfaces in the atlas's colours, the highlighted
+  regions more opaque, and the probe solid, to scale, with its tip, base and
+  electrodes. Drag to rotate, drag from outside the circle to turn the brain in
+  the plane of the screen, right-drag to pan, scroll to zoom. See
+  *The advanced atlas explorer* in the GUI guide.
 
 ### Changed
 

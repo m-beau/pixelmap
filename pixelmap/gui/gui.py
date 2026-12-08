@@ -83,6 +83,7 @@ from pixelmap.gui.atlas_explorer import (
     ExplorerRequest,
     build_detail,
     build_pose,
+    build_region_matches,
     build_scene,
 )
 from pixelmap.gui.mirror import mirror
@@ -1767,7 +1768,8 @@ class ChannelmapGUI(param.Parameterized):
     # The explorer is drawn by the browser (pixelmap/gui/atlas_explorer.js).
     # The server answers two messages in a worker thread: "open", with
     # everything the browser needs to explore on its own, and "detail", with
-    # full-resolution labels for the views once they have come to rest. While
+    # full-resolution labels for the views once they have come to rest; and
+    # one on the spot: "region_search", with the regions to highlight. While
     # it is open it is also told, unasked, of every change of the probe or of
     # the atlas transformation ("pose"): it carries a copy of the placement
     # controls (see create_layout), so those change under it.
@@ -1797,6 +1799,19 @@ class ChannelmapGUI(param.Parameterized):
                 return
             if len(target) == 3 and all(math.isfinite(c) for c in target):
                 pn.state.execute(functools.partial(self._move_tip_to_point, target))
+        elif kind == "region_search":
+            # "Highlight regions": the regions matching what was typed, found
+            # like those of "Move probe tip to...". In the atlas the explorer
+            # holds, whose region indices the reply is in.
+            context = self._explorer_context
+            if context is None:
+                return  # no scene yet (or closed): nothing to highlight in
+            try:
+                reply = build_region_matches(context.atlas_name, message)
+            except Exception as exc:  # noqa: BLE001 - unreadable atlas metadata: no results
+                print(f"Region search failed: {exc}")
+                reply = {"type": "regions", "token": message.get("token"), "matches": []}
+            self.atlas_explorer.send(reply)
         elif kind == "close":
             self._explorer_pending = None
             self._explorer_context = None

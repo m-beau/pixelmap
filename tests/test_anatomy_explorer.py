@@ -14,6 +14,7 @@ import pytest
 
 from pixelmap.anatomy import atlas as atlas_module
 from pixelmap.anatomy import explorer
+from pixelmap.anatomy import search as search_module
 from pixelmap.anatomy.transform import AtlasWarp, ProbePlacement
 from pixelmap.gui import atlas_explorer
 from tests.conftest import tiny_annotation
@@ -27,9 +28,11 @@ RGT, LFT = explorer.FIRST_REGION, explorer.FIRST_REGION + 1
 def _fresh_explorer_caches():
     explorer.region_table.cache_clear()
     explorer._coarse.clear()
+    search_module.region_catalog.cache_clear()
     yield
     explorer.region_table.cache_clear()
     explorer._coarse.clear()
+    search_module.region_catalog.cache_clear()
 
 
 def _unpack(volume: explorer.CoarseVolume) -> np.ndarray:
@@ -51,6 +54,12 @@ class TestRegionTable:
         assert table.names[RGT] == "Right part"
         assert table.rgb[RGT] == (200, 0, 0)
         assert len(table.acronyms) == len(table.names) == len(table.rgb) == 5
+
+    def test_each_structure_knows_what_it_is_part_of(self, tiny_atlas):
+        """By index; nothing (``OUTSIDE``) for the root and for the two that are no structure."""
+        table = explorer.region_table(tiny_atlas.name)
+        assert table.parents == (explorer.OUTSIDE, explorer.OUTSIDE, RGT + 2, RGT + 2,
+                                 explorer.OUTSIDE)
 
     def test_labels_become_indices(self, tiny_atlas):
         table = explorer.region_table(tiny_atlas.name)
@@ -265,6 +274,8 @@ class TestScene:
         assert scene["bounds"] == {"lo": [0.0, 0.0, 0.0], "hi": [75.0, 75.0, 75.0]}
         assert scene["regions"]["acronyms"][RGT:] == ["RGT", "LFT", "root"]
         assert scene["regions"]["rgb"][3 * RGT:3 * RGT + 3] == [200, 0, 0]
+        # Both halves are parts of root, which is part of nothing.
+        assert scene["regions"]["parents"] == [0, 0, RGT + 2, RGT + 2, 0]
         assert scene["display"] == {"offset": [10.0, -20.0, 0.0], "sign": [-1.0, 1.0, 1.0],
                                     "relative_to": "bregma"}
         assert scene["markers"] == {"tip": [50.0, 25.0, 60.0], "entry": [50.0, 25.0, 25.0],
@@ -379,3 +390,45 @@ class TestDetail:
                 found = atlas_module.lookup_regions(
                     tiny_atlas.name, np.array([[row * RES, col * RES, 30.0]]))[0]
                 assert table.acronyms[plane[row, col]] == (found.acronym if found else "")
+
+
+class TestRegionMatches:
+    """The reply to ``region_search``: what *Highlight regions* lists and outlines."""
+
+    def _search(self, tiny_atlas, query, token=7):
+        return atlas_explorer.build_region_matches(
+            tiny_atlas.name, {"type": "region_search", "token": token, "query": query})
+
+    def test_a_region_comes_with_the_index_it_is_painted_with(self, tiny_atlas):
+        reply = self._search(tiny_atlas, "RGT")
+        assert reply["type"] == "regions" and reply["token"] == 7
+        assert reply["matches"][0] == {
+            "id": 1, "index": RGT, "acronym": "RGT", "name": "Right part", "indices": [RGT]}
+
+    def test_a_parent_comes_with_its_descendants(self, tiny_atlas):
+        """``root`` owns no voxel: its outline is that of the regions below it."""
+        root = self._search(tiny_atlas, "root")["matches"][0]
+        assert (root["id"], root["index"]) == (999, RGT + 2)
+        assert root["indices"] == [RGT, LFT, RGT + 2]
+
+    def test_it_finds_what_the_tip_search_finds(self, tiny_atlas):
+        """Same engine, same list of structures, same order."""
+        catalog = search_module.region_catalog(tiny_atlas.name)
+        for query in ("part", "lft", "rigth part", "ro"):
+            expected = [entry.atlas_id for entry in search_module.search_regions(query, catalog)]
+            assert expected, query
+            assert [m["id"] for m in self._search(tiny_atlas, query)["matches"]] == expected
+
+    def test_indices_are_those_of_the_scene(self, tiny_atlas):
+        acronyms = atlas_explorer.build_scene(_request(tiny_atlas.name))["regions"]["acronyms"]
+        for match in self._search(tiny_atlas, "part")["matches"]:
+            assert acronyms[match["index"]] == match["acronym"]
+
+    @pytest.mark.parametrize("query", ["", "   ", None, 12, ["RGT"], "no such region zzz"])
+    def test_nothing_to_look_for_finds_nothing(self, tiny_atlas, query):
+        assert self._search(tiny_atlas, query, token=3) == {
+            "type": "regions", "token": 3, "matches": []}
+
+    def test_a_message_without_a_query_gets_an_empty_reply(self, tiny_atlas):
+        assert atlas_explorer.build_region_matches(tiny_atlas.name, {}) == {
+            "type": "regions", "token": None, "matches": []}

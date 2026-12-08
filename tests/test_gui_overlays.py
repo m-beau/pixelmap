@@ -2274,7 +2274,7 @@ class TestExplanationsSitBehindHoverIcons:
 
 
 class TestAtlasExplorer:
-    """The explorer's button, and the three messages the GUI answers.
+    """The explorer's button, and the messages the GUI answers.
 
     What the replies hold is tested in ``test_anatomy_explorer.py``; this is
     the GUI's part: what it snapshots, that the reads leave the event loop,
@@ -2384,6 +2384,39 @@ class TestAtlasExplorer:
     def test_detail_without_an_open_explorer_is_ignored(self, posed_gui, sent):
         posed_gui._on_explorer_message({"type": "detail", "token": 1, "views": []})
         assert sent == []
+
+    def test_a_region_search_is_answered_with_regions_to_highlight(self, posed_gui, sent):
+        from pixelmap.anatomy import search as search_module
+
+        search_module.region_catalog.cache_clear()
+        try:
+            posed_gui._on_explorer_message({"type": "open"})
+            posed_gui._on_explorer_message(
+                {"type": "region_search", "token": 5, "query": "superficial"})
+        finally:
+            search_module.region_catalog.cache_clear()
+
+        reply = sent[-1]
+        assert reply["type"] == "regions" and reply["token"] == 5
+        assert reply["matches"][0] == {
+            "id": 2, "index": 3, "acronym": "SUP", "name": "Superficial region", "indices": [3]}
+        # What the anatomy panel's own search lists for the same words.
+        posed_gui.region_search_input.value_input = "superficial"
+        assert next(iter(posed_gui.region_results.options.values())) == 2
+
+    def test_a_region_search_without_an_open_explorer_is_ignored(self, posed_gui, sent):
+        posed_gui._on_explorer_message({"type": "region_search", "token": 1, "query": "SUP"})
+        assert sent == []
+
+    def test_a_failed_region_search_finds_nothing(self, posed_gui, sent, monkeypatch):
+        posed_gui._on_explorer_message({"type": "open"})
+
+        def _boom(*args, **kwargs):
+            raise OSError("structure list went away")
+
+        monkeypatch.setattr(gui_module, "build_region_matches", _boom)
+        posed_gui._on_explorer_message({"type": "region_search", "token": 2, "query": "SUP"})
+        assert sent[-1] == {"type": "regions", "token": 2, "matches": []}
 
     def test_a_failed_read_leaves_the_view_as_it_is(self, posed_gui, sent, monkeypatch):
         posed_gui._on_explorer_message({"type": "open"})

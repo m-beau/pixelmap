@@ -450,6 +450,8 @@ The explorer as it opens, here on `allen_mouse_25um` with a four-shank 2.0 probe
 | Pan | Hold `Shift` and drag, or drag with the right mouse button. |
 | Go back to the probe | **Go to probe tip** (`T`) puts the cross on the tip. **Whole brain** (`F`) shows the whole brain again. |
 | Bring the probe to the cross | **Move probe tip to cross** puts the probe's tip (its lowest electrode) where the cross is. |
+| Outline a region | Search for it in **Highlight regions 🖍️**, on the left under the probe controls, and click it in the results (see [Highlighting regions](#highlighting-regions)). |
+| See the brain in 3D | **3D view** swaps the three sections for a 3D view of the brain with the probe in it; **Section views** brings them back (see [The 3D view](#the-3d-view)). |
 | Close | **Close**, or `Esc`. |
 
 **Resolution follows the zoom.** While you drag or scroll, the views are drawn from a lighter copy of the atlas held by your browser, so they follow the pointer without delay; as soon as you stop, they sharpen to the atlas's own resolution for what is on screen. Zoomed in far enough, the squares you see are the atlas's voxels (39 µm on the Waxholm rat atlases, 10 to 100 µm on the mouse atlases, depending on the one selected): there is nothing finer to show.
@@ -480,11 +482,42 @@ The **legend**, in the panel between the views, quotes the probe tip (AP, ML, DV
 
 The explorer covers the main window, so it carries its own copy of the anatomy panel's probe-placement controls, on its left: the Tip / Insertion switch, the tip, insertion and angle fields, *Coordinates relative to bregma* and the bregma fields, *Move probe tip to...* (the region search) and the atlas transformation. They are the same controls, laid out the same way, and the two sets are tied together: a value typed in either is in both, and the probe, the regions on the shanks and the locator figure behind the explorer are updated as usual. The atlas dropdown and the Compute / Clear buttons are not there: close the explorer to change atlas. **Hide probe controls** makes room for the views; it is hidden to start with in a narrow window.
 
-The views follow every change straight away: the probe is redrawn where it now is, and after a new squish or tilt the brain is redrawn in its new shape, then sharpened again.
+The views follow every change straight away: the probe is redrawn where it now is, and after a new squish or tilt the brain is redrawn in its new shape, then sharpened again. When the tip is moved from these controls (a coordinate typed, a region picked from the search), the cross goes to it. The zoom is kept, and the views stay where they are unless the cross would be out of sight, in which case they are centred on it.
 
 **Move probe tip to cross** is the quickest way to place a probe by eye: drag the cross to the target in the three views, then press it. The tip (the lowest electrode of shank 0) goes to the cross; pitch, yaw and roll are kept, and the insertion point is found again on the brain surface. As with the region search, if the coordinates were being entered by insertion point, entry switches to **Tip**, since the tip is what was moved.
 
 While typing in a field the keyboard shortcuts are off, so `-` starts a negative coordinate rather than zooming out; click a view to get them back.
+
+#### Highlighting regions
+
+Under the copy of the probe controls, the explorer has a search of its own, which the anatomy panel of the main window does not have: **Highlight regions 🖍️**. It finds regions exactly as *[Move probe tip to...](#move-probe-tip-to-a-region)* does (the same search, by acronym or by name, forgiving of typos and of half-typed words), but it does not move the probe. Click a result, or press `Enter` for the first one, and the region is added to a list under the search field. Every region of the list is outlined in blue on the three views, wherever a section cuts through it.
+
+- **The list.** Regions pile up in the order they were picked, each with the colour the atlas paints it in, its acronym and its name. The **✕** at the end of a row takes that region off the list, and its outline off the views; the others stay. In the results, the regions already in the list are ticked, and clicking one of them takes it off too. `Esc` empties the search field.
+- **Regions with subdivisions.** Picking a parent structure (*VISp*, *Isocortex*, *TH*) outlines it as a whole: its layers and nuclei are inside the outline, not outlined one by one. Pick a subdivision as well and it gets its own outline inside its parent's.
+- **Where nothing shows.** An outline is drawn on a view only if that section goes through the region. If none of the three does, drag the cross (or `Ctrl` + scroll) until one does.
+- **What is kept.** The outlines follow the zoom, the cross and the atlas transformation. The list is still there when the explorer is closed and opened again; it is emptied when the page is reloaded or another atlas is selected, and it is not part of a [shareable link](#shareable-link).
+
+The outlines are blue rather than red because red is the probe's colour, and because many atlases paint a large part of the brain in pinks and reds, on which a red line is hard to see. **Hide probe controls** hides this search along with the controls above it; the outlines stay.
+
+#### The 3D view
+
+**3D view**, at the top of the explorer, replaces the three sections with a single view of the whole brain in three dimensions, with the probe where it is. **Section views** (the same button) goes back to the sections. The controls on the left stay: the probe can be moved, the atlas transformation changed and regions highlighted while looking at the brain in 3D, and the view follows.
+
+- **The brain** is drawn as see-through surfaces in the atlas's colours, one for each of its major divisions (on the Allen mouse atlas: isocortex, olfactory areas, hippocampal and retrohippocampal regions, cortical subplate, striatum, pallidum, thalamus, hypothalamus, midbrain, pons, medulla, cerebellar hemispheres, vermis and nuclei, fibre tracts, ventricles). They are found from the atlas's own hierarchy, so every atlas gets its own.
+- **Highlighted regions**, those of the [*Highlight regions*](#highlighting-regions) list, each get a surface of their own, in their atlas colour and much more opaque, and the rest of the brain fades a little behind them. Adding a region to the list or crossing one off changes the 3D view straight away.
+- **The probe** is solid: each shank a red blade at its real width and thickness, with its tapered tip, hanging from the darker, wider base of the probe. Zoomed in far enough, the electrodes appear on the shanks, the selected ones pale. From afar a shank would be thinner than a pixel, so it is drawn no thinner than about two. The probe stays visible through whatever part of the brain is in front of it. A blue bead marks the insertion point, a black one bregma.
+
+| To | Do |
+|----|----|
+| Rotate the brain | Drag with the left button, starting **inside the circle**. The brain follows the pointer. |
+| Turn it in the plane of the screen | Drag with the left button, starting **outside the circle**: the brain turns about the line of sight, round the middle of the circle, as with the free orbit of CAD software. |
+| Pan | Drag with the right button, or hold `Shift` and drag. The circle stays centred on the brain, so it moves with it. |
+| Zoom | Scroll. The zoom is centred on the pointer. `+` and `−` zoom on the middle of the brain. |
+| Start again | **Whole brain** (`F`), or a double click, shows the whole brain from the front, the left and above. |
+
+The arrows in the bottom right corner point to anterior (A), left (L) and dorsal (D), and turn with the brain. There is no perspective: a length is the same wherever it is in the picture, as on the sections.
+
+The 3D view is drawn by the graphics card of your computer (WebGL 2, which every current browser has), from the atlas the explorer already holds: nothing more is asked of the server. The first time **3D view** is pressed, the surfaces are shaped, which takes about a second; a highlighted region takes a fraction of a second more when it is added. The surfaces are a smoothed rendering of the atlas's voxels, made to show where things are rather than to measure: for exact borders, use the sections. While the brain is turned it is drawn a little coarser on a slow machine, and sharpens when it stops.
 
 ### Region legend
 

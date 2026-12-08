@@ -23,6 +23,11 @@ why and for costs):
               never while dragging; a newer request replaces one still waiting.
 ``move_tip``  the *Move probe tip to cross* button: put the probe's tip at a
               point.  Answered like any other change of the probe, below.
+``region_search`` → ``regions``: the regions of the atlas matching what was
+              typed in *Highlight regions*, found by the search behind *Move
+              probe tip to...* (:mod:`pixelmap.anatomy.search`).  Each comes
+              with the region indices it is painted with, its own and its
+              descendants', which is what the browser needs to outline it.
 ``close``     nothing to do: the explorer holds no state on the server besides
               the last scene's atlas and warp.
               → ``pose``: sent unasked while the explorer is open, whenever
@@ -37,9 +42,9 @@ why and for costs):
 
 :class:`AtlasExplorer` is the Panel component (its JavaScript is
 ``atlas_explorer.js``, next to this file); :func:`build_scene`,
-:func:`build_pose` and :func:`build_detail` are the replies, as plain
-functions of a snapshot so they can run in a worker thread and be tested
-without a browser.
+:func:`build_pose`, :func:`build_detail` and
+:func:`build_region_matches` are the replies, as plain functions of a
+snapshot so they can run in a worker thread and be tested without a browser.
 """
 
 from __future__ import annotations
@@ -55,7 +60,8 @@ import param
 from panel.custom import Child, JSComponent
 
 from pixelmap.anatomy import explorer
-from pixelmap.anatomy.atlas import canonical_annotation
+from pixelmap.anatomy.atlas import canonical_annotation, get_atlas
+from pixelmap.anatomy.search import _region_label_ids, region_catalog, search_regions
 from pixelmap.anatomy.transform import AtlasWarp, ProbePlacement
 
 #: Physical size of a Neuropixels shank and of one electrode, µm.  Every probe
@@ -68,6 +74,8 @@ ELECTRODE_SIZE_UM = 12.0
 
 #: Views one ``detail`` message may ask for: the three on screen.
 _MAX_DETAIL_VIEWS = 3
+#: Characters of a ``region_search`` query that are read.
+_MAX_QUERY_CHARS = 200
 
 
 class AtlasExplorer(JSComponent):
@@ -228,6 +236,9 @@ def build_scene(request: ExplorerRequest) -> dict:
             "acronyms": list(table.acronyms),
             "names": list(table.names),
             "rgb": [c for triplet in table.rgb for c in triplet],
+            # The hierarchy, for the 3D view: it draws the brain's major
+            # divisions, which the browser picks from it.
+            "parents": list(table.parents),
         },
     }
 
@@ -271,3 +282,38 @@ def build_detail(atlas_name: str, warp: AtlasWarp | None, message: dict,
         views.append({**geometry, "gzip": compress,
                       "data": explorer.pack_labels(labels, compress=compress)})
     return {"type": "detail", "token": message.get("token"), "views": views}
+
+
+def build_region_matches(atlas_name: str, message: dict) -> dict:
+    """The reply to ``region_search``: the regions matching what was typed.
+
+    The search is the one behind *Move probe tip to...*
+    (:func:`pixelmap.anatomy.search.search_regions`), over the same list of
+    structures, so both find the same regions in the same order.  A match
+    carries ``indices``: the region indices (see
+    :func:`pixelmap.anatomy.explorer.region_table`) of the structure and of
+    everything below it in the hierarchy, since a parent structure is painted
+    with its leaves.  Reads the structure list only, never the volume: cheap
+    enough for the event loop.
+
+    ``message`` comes from a browser: a query that is not text finds nothing.
+    """
+    query = message.get("query")
+    query = query[:_MAX_QUERY_CHARS] if isinstance(query, str) else ""
+    matches = []
+    if query.strip():
+        atlas = get_atlas(atlas_name)
+        table = explorer.region_table(atlas_name)
+        for entry in search_regions(query, region_catalog(atlas_name)):
+            labels = np.asarray(_region_label_ids(atlas, entry.atlas_id), dtype=np.int64)
+            indices = np.unique(table.indices(labels[labels != 0]))
+            matches.append({
+                "id": entry.atlas_id,
+                # Its own index, for its colour: UNKNOWN if the structure list
+                # the table is made from does not hold it.
+                "index": int(table.indices(np.asarray([entry.atlas_id]))[0]),
+                "acronym": entry.acronym,
+                "name": entry.name,
+                "indices": [int(i) for i in indices if i >= explorer.FIRST_REGION],
+            })
+    return {"type": "regions", "token": message.get("token"), "matches": matches}
