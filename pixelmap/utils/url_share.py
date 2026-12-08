@@ -4,8 +4,33 @@ A link holds the probe, its recording settings and the selected electrodes,
 and since schema v3 the rest of what the controls show: the legacy-IMRO
 toggle, the preset and textual-selection inputs, the download filename, and
 the anatomy panel (atlas, probe placement, landmark, atlas transformation,
-and whether an overlay is computed). The contents of uploaded files (IMRO,
-activity survey) are not part of it.
+whether an overlay is computed, and the regions highlighted in the atlas
+explorer). The contents of uploaded files (IMRO, activity survey) are not
+part of it.
+
+Keeping the link whole
+----------------------
+A link is meant to bring back *everything a user set*.  So whenever a feature
+is added, or changed, that has state of its own (a new field, toggle, list or
+mode: anything the user chooses and would expect to find again), that state
+goes into the link in the same change:
+
+1. here: a key for it (in ``_ANATOMY_FIELDS`` for the anatomy panel and the
+   atlas explorer, or as a keyword of :func:`encode_state` and an entry of
+   what :func:`decode_state` returns), optional, so that older links still
+   open and older versions skip it;
+2. in ``pixelmap/gui/gui.py``: written by ``build_share_link`` /
+   ``_anatomy_share_state`` and read back by ``apply_url_state`` /
+   ``_restore_anatomy_state``.  State that lives in the browser (the atlas
+   explorer's) is first reported to the server, which is what builds the link:
+   see the ``highlights`` message in ``pixelmap/gui/atlas_explorer.py``;
+3. a round-trip test in ``tests/test_url_share.py`` and one through the GUI in
+   ``tests/test_gui_overlays.py``;
+4. the list of what a link holds, under *Shareable link* in
+   ``docs/gui-guide.md``.
+
+What is only a view of the page (zoom, scroll, an open dialog, the camera of
+the 3D view) and the contents of uploaded files stay out of it.
 
 The encoded payload is a JSON object compressed with zlib and base64-encoded
 (url-safe alphabet, no padding) so it can be passed as a single query-string
@@ -50,7 +75,13 @@ _ANATOMY_FIELDS: dict[str, tuple[str, str]] = {
     "squish": ("sq", "triplet"),       # (AP, ML, DV)
     "tilt": ("ti", "number"),
     "region_query": ("q", "text"),     # the "Move probe tip to..." search box
+    # The atlas explorer's "Highlight regions" list: structure ids of the
+    # atlas above, in the order they were picked.
+    "highlights": ("hl", "ids"),
 }
+
+# Structure ids one link may hold (the explorer's highlight list).
+MAX_IDS = 200
 
 # Hard cap on decoded payload size to prevent zip-bomb-style abuse on the
 # server. A normal payload for 384 selected electrodes is a few KB.
@@ -81,6 +112,10 @@ def _encode_anatomy(anatomy: dict[str, Any]) -> dict[str, Any]:
             wire[key] = bool(value)
         elif kind == "number":
             wire[key] = _wire_number(value)
+        elif kind == "ids":
+            ids = [int(v) for v in value][:MAX_IDS]
+            if ids:  # an empty list is left out, like an empty text
+                wire[key] = ids
         else:  # triplet
             if len(value) != 3:
                 raise ValueError(f"'{name}' takes three values, got {len(value)}")
@@ -129,6 +164,11 @@ def _decode_anatomy(wire: Any) -> dict[str, Any]:
             anatomy[name] = value
         elif kind == "number":
             anatomy[name] = _read_number(value)
+        elif kind == "ids":
+            if not (isinstance(value, list) and len(value) <= MAX_IDS and all(
+                    isinstance(v, int) and not isinstance(v, bool) for v in value)):
+                raise ValueError(f"'{key}' is not a list of ids")
+            anatomy[name] = tuple(value)
         else:  # triplet
             if not (isinstance(value, list) and len(value) == 3):
                 raise ValueError(f"'{key}' is not three values")

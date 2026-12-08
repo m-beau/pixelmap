@@ -26,6 +26,8 @@ For significant changes, please open an issue first to discuss your approach.
 3. Make your changes and run tests: `pytest`
 4. Push to your fork and open a pull request **to the `dev` branch**
 
+If your change adds something the user sets in the interface (a field, a toggle, a list), add it to the shareable link too, so that a link keeps bringing back the whole state: see *Keeping the link whole* at the top of `pixelmap/utils/url_share.py`.
+
 ## Code Style
 
 We use [Ruff](https://github.com/astral-sh/ruff) for linting and formatting. Run `ruff check .` and `ruff format .` before submitting.

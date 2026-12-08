@@ -28,6 +28,11 @@ why and for costs):
               probe tip to...* (:mod:`pixelmap.anatomy.search`).  Each comes
               with the region indices it is painted with, its own and its
               descendants', which is what the browser needs to outline it.
+``highlights``  the *Highlight regions* list changed: the structure ids in it,
+              in order.  Kept by the session, which is what a shareable link
+              is made from; a scene carries them back (``highlights``), so
+              that an explorer opened from a link, or after the page was
+              reloaded from one, shows the same list.  No reply.
 ``close``     nothing to do: the explorer holds no state on the server besides
               the last scene's atlas and warp.
               → ``pose``: sent unasked while the explorer is open, whenever
@@ -129,6 +134,8 @@ class ExplorerRequest:
     electrode_selected: tuple = ()
     tip_length_um: float = 0.0
     gzip: bool = True                     # False: the browser cannot gunzip
+    # Structure ids of the regions highlighted in the explorer, in order.
+    highlighted: tuple = ()
 
     @property
     def warp(self) -> AtlasWarp | None:
@@ -240,6 +247,9 @@ def build_scene(request: ExplorerRequest) -> dict:
             # divisions, which the browser picks from it.
             "parents": list(table.parents),
         },
+        # The regions to highlight, as a ``regions`` reply lists them: those
+        # the session holds, from the explorer's last opening or a share link.
+        "highlights": region_entries(name, request.highlighted),
     }
 
 
@@ -302,18 +312,38 @@ def build_region_matches(atlas_name: str, message: dict) -> dict:
     query = query[:_MAX_QUERY_CHARS] if isinstance(query, str) else ""
     matches = []
     if query.strip():
-        atlas = get_atlas(atlas_name)
-        table = explorer.region_table(atlas_name)
-        for entry in search_regions(query, region_catalog(atlas_name)):
-            labels = np.asarray(_region_label_ids(atlas, entry.atlas_id), dtype=np.int64)
-            indices = np.unique(table.indices(labels[labels != 0]))
-            matches.append({
-                "id": entry.atlas_id,
-                # Its own index, for its colour: UNKNOWN if the structure list
-                # the table is made from does not hold it.
-                "index": int(table.indices(np.asarray([entry.atlas_id]))[0]),
-                "acronym": entry.acronym,
-                "name": entry.name,
-                "indices": [int(i) for i in indices if i >= explorer.FIRST_REGION],
-            })
+        matches = _describe(atlas_name, search_regions(query, region_catalog(atlas_name)))
     return {"type": "regions", "token": message.get("token"), "matches": matches}
+
+
+def region_entries(atlas_name: str, region_ids) -> list[dict]:
+    """The structures with these ids, as a ``regions`` reply describes a match.
+
+    In the order given; an id the atlas does not have is left out (a share
+    link can be edited, or opened where the atlas is another version).  For a
+    scene's ``highlights``.  Reads the structure list only when there are ids.
+    """
+    if not region_ids:
+        return []
+    by_id = {entry.atlas_id: entry for entry in region_catalog(atlas_name)}
+    return _describe(atlas_name, [by_id[i] for i in region_ids if i in by_id])
+
+
+def _describe(atlas_name: str, entries) -> list[dict]:
+    """What the browser needs to list and outline each of ``entries``."""
+    atlas = get_atlas(atlas_name)
+    table = explorer.region_table(atlas_name)
+    described = []
+    for entry in entries:
+        labels = np.asarray(_region_label_ids(atlas, entry.atlas_id), dtype=np.int64)
+        indices = np.unique(table.indices(labels[labels != 0]))
+        described.append({
+            "id": entry.atlas_id,
+            # Its own index, for its colour: UNKNOWN if the structure list
+            # the table is made from does not hold it.
+            "index": int(table.indices(np.asarray([entry.atlas_id]))[0]),
+            "acronym": entry.acronym,
+            "name": entry.name,
+            "indices": [int(i) for i in indices if i >= explorer.FIRST_REGION],
+        })
+    return described

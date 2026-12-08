@@ -429,6 +429,17 @@ class TestRegionMatches:
         assert self._search(tiny_atlas, query, token=3) == {
             "type": "regions", "token": 3, "matches": []}
 
+    def test_a_scene_carries_the_regions_the_session_highlights(self, tiny_atlas):
+        """In the order they were picked, as a search would describe them."""
+        scene = atlas_explorer.build_scene(_request(tiny_atlas.name, highlighted=(999, 2)))
+        assert [m["acronym"] for m in scene["highlights"]] == ["root", "LFT"]
+        assert scene["highlights"][0] == self._search(tiny_atlas, "root")["matches"][0]
+        assert atlas_explorer.build_scene(_request(tiny_atlas.name))["highlights"] == []
+
+    def test_an_id_the_atlas_does_not_have_is_left_out(self, tiny_atlas):
+        entries = atlas_explorer.region_entries(tiny_atlas.name, (1, 123456, 2))
+        assert [m["id"] for m in entries] == [1, 2]
+
     def test_a_message_without_a_query_gets_an_empty_reply(self, tiny_atlas):
         assert atlas_explorer.build_region_matches(tiny_atlas.name, {}) == {
             "type": "regions", "token": None, "matches": []}

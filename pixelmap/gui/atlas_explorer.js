@@ -1934,9 +1934,24 @@ function openExplorer(model, controls, highlights, onClosed) {
 
   const highlighted = (id) => highlights.regions.some((region) => region.id === id);
 
-  // The list changed: the outlines, and what shows the list, are redone.
-  function highlightsChanged() {
+  // What a search result or a scene says of a region, as the list keeps it.
+  function listed(match) {
+    const rgb = scene.regions.rgb, index = match.index;
+    return {
+      id: match.id, index, acronym: match.acronym, name: match.name, indices: match.indices,
+      colour: `rgb(${rgb[3 * index]}, ${rgb[3 * index + 1]}, ${rgb[3 * index + 2]})`,
+    };
+  }
+
+  // The list changed: the outlines, and what shows the list, are redone. The
+  // server is told (unless the list is the one it has just sent): it is what
+  // makes a shareable link, which holds the list. Whatever else of the
+  // explorer a user sets and would expect a link to bring back is to be
+  // reported the same way (see "Keeping the link whole" in
+  // pixelmap/utils/url_share.py).
+  function highlightsChanged(tell = true) {
     const picked = highlights.regions;
+    if (tell) model.send_msg({ type: "highlights", ids: picked.map((region) => region.id) });
     hlGroup = null;
     if (picked.length && scene) {
       // Regions in the same highlighted ones, and no others, share a number.
@@ -1977,11 +1992,7 @@ function openExplorer(model, controls, highlights, onClosed) {
     if (highlighted(match.id)) {
       highlights.regions = highlights.regions.filter((region) => region.id !== match.id);
     } else {
-      const rgb = scene.regions.rgb, index = match.index;
-      highlights.regions.push({
-        id: match.id, index, acronym: match.acronym, name: match.name, indices: match.indices,
-        colour: `rgb(${rgb[3 * index]}, ${rgb[3 * index + 1]}, ${rgb[3 * index + 2]})`,
-      });
+      highlights.regions.push(listed(match));
     }
     highlightsChanged();
   }
@@ -2318,8 +2329,13 @@ function openExplorer(model, controls, highlights, onClosed) {
     edge32 = ((255 << 24) | (EDGE_RGB[2] << 16) | (EDGE_RGB[1] << 8) | EDGE_RGB[0]) >>> 0;
     hl32 = ((255 << 24) | (HIGHLIGHT_RGB[2] << 16) | (HIGHLIGHT_RGB[1] << 8) | HIGHLIGHT_RGB[0]) >>> 0;
     // The regions highlighted when the explorer was last open are still
-    // highlighted, unless they were another atlas's.
-    if (highlights.atlas !== scene.atlas) { highlights.atlas = scene.atlas; highlights.regions = []; }
+    // highlighted. On its first opening, or with another atlas, the list is
+    // the one the server holds: a shareable link's, or none.
+    const fromServer = highlights.atlas !== scene.atlas;
+    if (fromServer) {
+      highlights.atlas = scene.atlas;
+      highlights.regions = (scene.highlights || []).map(listed);
+    }
     hlInput.disabled = false;
     wait.style.display = "none";
     const areas = ["sag", "cor", "hor"];
@@ -2341,7 +2357,9 @@ function openExplorer(model, controls, highlights, onClosed) {
     const infoCell = make("div", "pxm-ex-info", grid);
     infoCell.style.gridArea = "info";
     info = buildInfo(infoCell);
-    highlightsChanged(); // draws the legend too
+    // Draws the legend too. A list kept from the last opening is told to the
+    // server again, which forgets it if another atlas was selected meanwhile.
+    highlightsChanged(!fromServer);
     moveButton.disabled = false;
     spaceButton.disabled = false;
     setCross(scene.markers.tip);

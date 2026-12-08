@@ -2289,8 +2289,10 @@ class TestAtlasExplorer:
         explorer._coarse.clear()
         messages = []
         monkeypatch.setattr(posed_gui.atlas_explorer, "send", messages.append)
+        posed_gui._highlighted_region_ids = ()  # the GUI is shared by the module
         yield messages
         posed_gui._on_explorer_message({"type": "close"})
+        posed_gui._highlighted_region_ids = ()
         explorer.region_table.cache_clear()
         explorer._coarse.clear()
 
@@ -2403,6 +2405,53 @@ class TestAtlasExplorer:
         # What the anatomy panel's own search lists for the same words.
         posed_gui.region_search_input.value_input = "superficial"
         assert next(iter(posed_gui.region_results.options.values())) == 2
+
+    def test_the_highlight_list_is_kept_and_given_back_with_the_scene(self, posed_gui, sent):
+        from pixelmap.anatomy import search as search_module
+
+        search_module.region_catalog.cache_clear()
+        try:
+            posed_gui._on_explorer_message({"type": "open"})
+            assert sent[0]["highlights"] == []
+            posed_gui._on_explorer_message({"type": "highlights", "ids": [2, 1]})
+            assert posed_gui._highlighted_region_ids == (2, 1)
+            assert sent[1:] == []  # no reply
+            # Closed and opened again: the scene lists them, in that order.
+            posed_gui._on_explorer_message({"type": "close"})
+            posed_gui._on_explorer_message({"type": "open"})
+            assert [m["acronym"] for m in sent[-1]["highlights"]] == ["SUP", "DEEP"]
+        finally:
+            search_module.region_catalog.cache_clear()
+
+    @pytest.mark.parametrize("ids", [None, "2", [2, "1"], [1.5], [True]])
+    def test_a_malformed_highlight_list_is_ignored(self, posed_gui, sent, ids):
+        posed_gui._on_explorer_message({"type": "open"})
+        posed_gui._on_explorer_message({"type": "highlights", "ids": [2]})
+        posed_gui._on_explorer_message({"type": "highlights", "ids": ids})
+        assert posed_gui._highlighted_region_ids == (2,)
+
+    def test_a_highlight_list_without_an_open_explorer_is_ignored(self, posed_gui, sent):
+        posed_gui._on_explorer_message({"type": "highlights", "ids": [2]})
+        assert posed_gui._highlighted_region_ids == ()
+
+    def test_a_share_link_holds_the_highlighted_regions(self, posed_gui, sent):
+        posed_gui._on_explorer_message({"type": "open"})
+        posed_gui._on_explorer_message({"type": "highlights", "ids": [2, 1]})
+        assert posed_gui._anatomy_share_state()["highlights"] == (2, 1)
+
+        receiver = _open_link(posed_gui.build_share_link(), [FAKE_ATLAS])
+
+        assert receiver._highlighted_region_ids == (2, 1)
+        assert receiver._explorer_request().highlighted == (2, 1)  # for its explorer's scene
+        # Emptied, the list is not in the link, and the receiver's is empty.
+        posed_gui._on_explorer_message({"type": "highlights", "ids": []})
+        assert _open_link(posed_gui.build_share_link(), [FAKE_ATLAS])._highlighted_region_ids == ()
+
+    def test_another_atlas_starts_with_nothing_highlighted(self, posed_gui, sent):
+        posed_gui._on_explorer_message({"type": "open"})
+        posed_gui._on_explorer_message({"type": "highlights", "ids": [2]})
+        posed_gui._on_atlas_change()
+        assert posed_gui._highlighted_region_ids == ()
 
     def test_a_region_search_without_an_open_explorer_is_ignored(self, posed_gui, sent):
         posed_gui._on_explorer_message({"type": "region_search", "token": 1, "query": "SUP"})

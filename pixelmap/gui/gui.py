@@ -501,6 +501,11 @@ class ChannelmapGUI(param.Parameterized):
         # the scene it is showing, the latest detail request not yet served,
         # and whether a task is serving them.
         self._explorer_context = None
+        # The regions highlighted in the explorer (structure ids of the
+        # selected atlas, in order). The list is the browser's; it reports
+        # every change, so that a share link can hold it, and is given it
+        # back with each scene.
+        self._highlighted_region_ids: tuple[int, ...] = ()
         self._explorer_open_request = None
         self._explorer_pending = None
         self._explorer_serving = False
@@ -1812,6 +1817,15 @@ class ChannelmapGUI(param.Parameterized):
                 print(f"Region search failed: {exc}")
                 reply = {"type": "regions", "token": message.get("token"), "matches": []}
             self.atlas_explorer.send(reply)
+        elif kind == "highlights":
+            # The "Highlight regions" list changed: kept for the share link.
+            context = self._explorer_context
+            if context is None or context.atlas_name != self._selected_atlas_name():
+                return  # not this atlas's regions
+            ids = message.get("ids")
+            if isinstance(ids, list) and all(
+                    isinstance(i, int) and not isinstance(i, bool) for i in ids):
+                self._highlighted_region_ids = tuple(ids[:url_share.MAX_IDS])
         elif kind == "close":
             self._explorer_pending = None
             self._explorer_context = None
@@ -1862,6 +1876,7 @@ class ChannelmapGUI(param.Parameterized):
             tip_length_um=float(
                 PROBE_FEATURES.get(self.probe_subtype, {}).get("tip_length_um", 0.0)),
             gzip=gzip,
+            highlighted=self._highlighted_region_ids,
         )
 
     @pn.io.with_lock
@@ -2032,6 +2047,7 @@ class ChannelmapGUI(param.Parameterized):
         switch triggers one overlay refresh, not one per field changed.
         """
         self._restored_reference_atlas = None  # this atlas starts from its defaults
+        self._highlighted_region_ids = ()      # they were the other atlas's regions
         with self._anatomy_recompute_suppressed():
             self._update_reference_params(*events)
             # Landmark-relative coordinates whenever the atlas has a landmark:
@@ -2883,6 +2899,11 @@ class ChannelmapGUI(param.Parameterized):
     def _anatomy_share_state(self) -> dict[str, Any]:
         """The anatomy panel as a share link holds it (``url_share._ANATOMY_FIELDS``).
 
+        Whatever is added to the panel or to the atlas explorer that a user
+        sets goes here, in :meth:`_restore_anatomy_state` and in
+        ``_ANATOMY_FIELDS`` (see *Keeping the link whole* in
+        ``pixelmap/utils/url_share.py``).
+
         Every field of the panel as it reads, derived ones included: the
         insertion point is where the trajectory meets the brain surface, which
         only the atlas knows, so it travels with the link rather than being
@@ -2905,6 +2926,7 @@ class ChannelmapGUI(param.Parameterized):
                 self.ap_squish_input, self.ml_squish_input, self.dv_squish_input)),
             "tilt": self.tilt_input.value,
             "region_query": self.region_search_input.value_input,
+            "highlights": self._highlighted_region_ids,
         }
 
     def _restore_anatomy_state(self, anatomy: dict[str, Any]) -> bool:
@@ -2976,6 +2998,9 @@ class ChannelmapGUI(param.Parameterized):
         if query:
             self.region_search_input.value = query        # what the box shows
             self.region_search_input.value_input = query  # what the search listens to
+        # After the atlas, whose selection empties the list. The explorer is
+        # given it when it opens.
+        self._highlighted_region_ids = tuple(anatomy.get("highlights", ()))
 
         if anatomy.get("overlay"):
             self._set_anatomy_overlay_active(True)
@@ -3045,9 +3070,14 @@ class ChannelmapGUI(param.Parameterized):
 
         Everything the controls hold: the probe, its recording settings and
         the selection, the legacy-IMRO toggle, the preset and textual-selection
-        inputs, the download filename and the anatomy panel. Not the contents
-        of uploaded files (IMRO, activity survey), nor what is only a view of
-        the page (zoom, scroll, the open atlas explorer).
+        inputs, the download filename and the anatomy panel, with the regions
+        highlighted in the atlas explorer. Not the contents of uploaded files
+        (IMRO, activity survey), nor what is only a view of the page (zoom,
+        scroll, whether the atlas explorer is open, its cross and its camera).
+
+        A new feature with state of its own (a field, a toggle, a list, a
+        mode) is to be added here and to :meth:`apply_url_state` in the same
+        change: see *Keeping the link whole* in ``pixelmap/utils/url_share.py``.
 
         Returns just the query string (e.g. ``?cfg=...``) — the GUI prepends
         the live origin + path on the client side so this method stays

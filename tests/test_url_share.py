@@ -85,6 +85,7 @@ def _sample_anatomy():
         "squish": (1.031, 0.952, 0.885),
         "tilt": 5.0,
         "region_query": "primary visual",
+        "highlights": (549, 385, 1089),
     }
 
 
@@ -149,6 +150,26 @@ class TestWholeGuiStateRoundTrip:
 
         assert "region_query" not in decoded["anatomy"]
 
+    def test_highlighted_regions_keep_their_order(self):
+        decoded = url_share.decode_state(
+            url_share.encode_state(**_sample_state(), anatomy=_sample_anatomy()))
+
+        assert decoded["anatomy"]["highlights"] == (549, 385, 1089)
+
+    def test_an_empty_highlight_list_is_left_out_of_the_link(self):
+        anatomy = {**_sample_anatomy(), "highlights": ()}
+        decoded = url_share.decode_state(
+            url_share.encode_state(**_sample_state(), anatomy=anatomy))
+
+        assert "highlights" not in decoded["anatomy"]
+
+    def test_a_link_holds_no_more_ids_than_it_reads(self):
+        anatomy = {**_sample_anatomy(), "highlights": range(url_share.MAX_IDS + 50)}
+        decoded = url_share.decode_state(
+            url_share.encode_state(**_sample_state(), anatomy=anatomy))
+
+        assert decoded["anatomy"]["highlights"] == tuple(range(url_share.MAX_IDS))
+
     def test_the_whole_state_still_fits_in_a_url(self):
         encoded = url_share.encode_state(**_sample_state(), **_sample_ui_state())
         assert len(encoded) < 2000
@@ -178,6 +199,11 @@ class TestWholeGuiStateRoundTrip:
         {"t": [1, 2, "3"]},
         {"p": True},                 # true is not an angle
         {"sq": [1, 1, float("inf")]},
+        {"hl": 549},                 # ids are a list...
+        {"hl": [549, "385"]},        # ...of whole numbers
+        {"hl": [549, 1.5]},
+        {"hl": [True]},
+        {"hl": list(range(url_share.MAX_IDS + 1))},
     ])
     def test_malformed_anatomy_returns_none(self, anatomy):
         encoded = _pack({"v": 3, "pt": "1.0", "e": [], "an": anatomy})

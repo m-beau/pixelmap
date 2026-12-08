@@ -55,8 +55,9 @@ Notable changes to PixelMap. Releases up to v1.6.5 are described in the
   of the textual selection, the download filename, and the anatomy panel:
   atlas, tip / insertion mode and coordinates, insertion depth, pitch, yaw and
   roll, the *relative to bregma* toggle and the landmark, the squishes and
-  tilt, the region search text, and whether an overlay is computed (opening
-  such a link computes it again). Not included: the contents of uploaded
+  tilt, the region search text, the regions highlighted in the atlas
+  explorer, and whether an overlay is computed (opening such a link computes
+  it again). Not included: the contents of uploaded
   files (IMRO, activity survey) and view-only state (plot zoom and scroll,
   the atlas explorer). Links made with earlier versions still open, and
   restore what they held. See *Shareable link* in the GUI guide.
